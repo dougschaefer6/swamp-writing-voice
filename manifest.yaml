@@ -14,3 +14,7 @@ labels:
   - professional-services
 models:
   - writing_voice/voice.ts
+
+# Resolve models, workflows and skills relative to this manifest (repo-root layout).
+paths:
+  base: manifest
