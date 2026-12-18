@@ -4,6 +4,9 @@ A [Swamp](https://swamp.club) extension that stores an organization's writing vo
 
 ## Methods
 
+The model has three methods. `get` renders the profile defined in the instance's
+global arguments, and the other two add material that accumulates alongside it:
+
 | Method | Description | Arguments |
 |--------|-------------|-----------|
 | `get` | Write the full voice profile to versioned data | None |
@@ -13,6 +16,8 @@ A [Swamp](https://swamp.club) extension that stores an organization's writing vo
 Voice profiles keep 5 versions and reference documents keep 3, both with infinite lifetime.
 
 ## Installation
+
+The extension and its model type install from the swamp registry with one pull:
 
 ```bash
 swamp extension pull @dougschaefer/writing-voice
@@ -37,4 +42,4 @@ swamp model method run my-voice add-reference \
 
 ## License
 
-MIT — see [LICENSE](LICENSE.txt)
+MIT. See [LICENSE](LICENSE.txt).
