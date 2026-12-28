@@ -189,3 +189,54 @@ Deno.test("sample selection and privacy", async () => {
   assert.equal(result.samples[0].stats.words, 2);
   assert.doesNotMatch(JSON.stringify(result), /home today|One sentence/);
 });
+
+import { repetitions } from "./writing_voice/voice.ts";
+Deno.test("nearby modifiers and phrases use prose paragraph numbers", () => {
+  const text =
+    "# Heading\n\nFairly new. Quite a bit here.\n\nA fairly good idea, quite a bit earlier.\n\nQuite a bit later, FAIRLY old.";
+  const report = repetitions(text, { includePhrases: true });
+  for (const phrase of ["fairly", "quite a bit"]) {
+    const hit = report.find((x) => x.phrase === phrase)!;
+    assert.deepEqual(hit.paragraphs, [1, 2, 3]);
+    assert.equal(hit.closestGap, 1);
+    assert.equal(hit.count, 3);
+  }
+  assert.deepEqual(repetitions(text, { paragraphGap: 0 }), []);
+  assert.deepEqual(repetitions(text, { checkRepetition: false }), []);
+});
+Deno.test("watch terms normalize apostrophes and ignore code, headings and link URLs", () => {
+  const text =
+    "# I’m\n\nI’m [here](https://example.com). `I'm`\n\n```\nI'm\n```\n\nI'm ready.";
+  const hits = repetitions(text, { watchPhrases: ["I'm"] });
+  assert.deepEqual(hits, [{
+    paragraphs: [1, 2],
+    firstWord: 1,
+    wordCount: 1,
+    count: 2,
+    closestGap: 1,
+  }]);
+});
+Deno.test("long phrases collapse nested hits and respect allowed terminology", () => {
+  const sentence = "Check the firmware revision today.";
+  const draft = sentence + "\n\nLater.\n\nElsewhere.\n\n" + sentence;
+  assert.deepEqual(
+    repetitions(draft, { includePhrases: true }).map((x) => x.phrase),
+    ["check the firmware revision today"],
+  );
+  assert.deepEqual(
+    repetitions(draft, { allowPhrases: ["Firmware revision"] }),
+    [],
+  );
+  assert.deepEqual(
+    repetitions("one two. Three four. One two. Three four."),
+    [],
+  );
+});
+Deno.test("review returns actionable locations without copying prose", async () => {
+  const result = await review({
+    draft: "A very good question. A very good question.",
+  });
+  assert.equal(result.repetitions?.[0].closestGap, 0);
+  assert.equal(result.repetitions?.[0].phrase, undefined);
+  assert.ok(result.findings.some((s) => s.includes("recurring wording")));
+});

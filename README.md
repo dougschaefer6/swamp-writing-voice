@@ -127,13 +127,42 @@ applicable. Explicitly unapproved samples and scope mismatches are skipped.
 Missing references fail the run. For annotated examples set metadata.sampleLines
 to an inclusive range such as `{"start": 3, "end": 8}`. Otherwise the full
 reference is measured. The review retains three versions with sample names,
-statistics and settings. It omits the prose.
+statistics and settings. By default it omits draft excerpts.
 
 Counts approximate English prose with Unicode word matching and sentence
 segmentation. Blank lines separate paragraphs. Markdown headings and fenced
 backtick code are excluded from word totals. Duplicate detection compares
 sentences of four or more words ignoring case and punctuation. Base editing
 decisions on meaning. Small samples and mixed document types can skew medians.
+
+### Repeated wording
+
+The review returns advisory `repetitions` with counts and one-based prose
+paragraph numbers. Repeated numbers mean multiple uses in one paragraph.
+`closestGap` is 0 in the same paragraph and 1 in adjacent paragraphs.
+`firstWord` and `wordCount` locate the first match within its paragraph.
+Headings, inline code, fenced backtick blocks and Markdown link destinations
+are skipped for this check. The optional policy settings below work at
+any editorial scope.
+
+```yaml
+editorialEconomy:
+  defaults:
+    checkRepetition: true
+    paragraphGap: 2
+    watchPhrases: ["actually", "in practice"]
+    allowPhrases: ["service level agreement"]
+    includePhrases: false
+```
+
+By default a three-word sequence or potential English modifier (at least
+five letters ending in ly) needs three occurrences with one pair inside
+the paragraph gap. Four-word sequences need two nearby uses or three
+anywhere. Five- and six-word phrases need two uses anywhere. Watchlisted
+expressions of any length trigger on two uses. Allowed terms suppress
+overlapping matches. Lists replace inherited lists. Set includePhrases to
+true only if normalized snippets may be stored in the report. The agent
+decides whether a repeat serves a purpose. No text is automatically removed.
 
 ## Learning from edits and conversations
 

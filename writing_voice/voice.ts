@@ -12,6 +12,11 @@ import { z } from "npm:zod@4.3.6";
 // needs to be able to index into them by name.
 
 const Policy = z.object({
+  checkRepetition: z.boolean().optional(),
+  paragraphGap: z.number().int().nonnegative().optional(),
+  watchPhrases: z.array(z.string()).optional(),
+  allowPhrases: z.array(z.string()).optional(),
+  includePhrases: z.boolean().optional(),
   verbosity: z.enum(["concise", "balanced", "expansive"]).optional(),
   editing: z.enum(["light", "standard", "tight"]).optional(),
   maxWords: z.number().int().positive().optional(),
@@ -90,6 +95,130 @@ export function measure(text: string) {
     duplicates,
   };
 }
+const Repeat = z.object({
+  count: z.number(),
+  paragraphs: z.array(z.number()),
+  closestGap: z.number(),
+  firstWord: z.number(),
+  wordCount: z.number(),
+  phrase: z.string().optional(),
+});
+const normalize = (value: string) =>
+  value.normalize("NFC").toLowerCase().replaceAll("’", "'");
+type Hit = { paragraph: number; start: number };
+export function repetitions(text: string, policy: z.infer<typeof Policy> = {}) {
+  if (policy.checkRepetition === false) return [];
+  const tokenize = (value: string) => words(normalize(value));
+  const watch = new Set(
+    (policy.watchPhrases ?? []).map((p) => tokenize(p).join(" ")).filter(
+      Boolean,
+    ),
+  );
+  const exempt = (policy.allowPhrases ?? []).map(tokenize).filter((tokens) =>
+    tokens.length
+  );
+  const sizes = new Set([
+    1,
+    3,
+    4,
+    5,
+    6,
+    ...Array.from(watch, (p) => p.split(" ").length),
+  ]);
+  const index = new Map<string, Hit[]>();
+  let paragraph = 0;
+  const body = text.replace(/\r/g, "").replace(
+    /^[ \t]*```[^]*?^[ \t]*```.*$/gm,
+    "",
+  );
+  for (const block of body.split(/\n\s*\n/)) {
+    const prose = block.replace(/^\s*#{1,6}\s.*$/gm, "").replace(
+      /`[^`\n]+`/g,
+      ".",
+    ).replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+    if (!words(prose).length) continue;
+    paragraph++;
+    let pos = 0;
+    for (const part of prose.split(/[.!?;:。！？\n•]+/u)) {
+      const tokens = tokenize(part);
+      // Suppress any window overlapping a complete allowed term.
+      const masked = new Set<number>();
+      for (const term of exempt) {
+        tokens.forEach((word, i) => {
+          if (
+            word === term[0] && term.every((part, j) => part === tokens[i + j])
+          ) {
+            term.forEach((_, j) => masked.add(i + j));
+          }
+        });
+      }
+      for (let i = 0; i < tokens.length; i++) {
+        for (const size of sizes) {
+          if (i + size > tokens.length) continue;
+          const window = tokens.slice(i, i + size);
+          if (masked.size && window.some((_, j) => masked.has(i + j))) continue;
+          const phrase = window.join(" ");
+          const modifier = size === 1 && phrase.length >= 5 &&
+            phrase.endsWith("ly");
+          if ((size < 3 || size > 6) && !modifier && !watch.has(phrase)) {
+            continue;
+          }
+          const hits = index.get(phrase) ?? [];
+          const prev = hits.at(-1);
+          if (prev?.paragraph === paragraph && prev.start + size > pos + i) {
+            continue;
+          }
+          hits.push({ paragraph, start: pos + i });
+          index.set(phrase, hits);
+        }
+      }
+      pos += tokens.length;
+    }
+  }
+  const candidates = [];
+  for (const [phrase, hits] of index) {
+    if (hits.length < 2) continue;
+    const gap = hits.slice(1).reduce(
+      (min, h, i) => Math.min(min, h.paragraph - hits[i].paragraph),
+      Infinity,
+    );
+    const size = phrase.split(" ").length;
+    // Short runs occur frequently by chance. Require a cluster, while
+    // retaining distinctive longer expressions across distant paragraphs.
+    if (!watch.has(phrase)) {
+      const nearby = gap <= (policy.paragraphGap ?? 2);
+      if (size <= 3 && (hits.length < 3 || !nearby)) continue;
+      if (size === 4 && hits.length < 3 && !nearby) continue;
+    }
+    candidates.push({ phrase, hits, gap, size });
+  }
+  candidates.sort((a, b) => b.size - a.size);
+  const selected: typeof candidates = [];
+  for (const c of candidates) {
+    if (
+      !watch.has(c.phrase) &&
+      selected.some((other) =>
+        other.size > c.size && other.hits.length === c.hits.length &&
+        c.hits.every((h, i) =>
+          h.paragraph === other.hits[i].paragraph &&
+          h.start >= other.hits[i].start &&
+          h.start + c.size <= other.hits[i].start + other.size
+        )
+      )
+    ) continue;
+    selected.push(c);
+  }
+  return selected.sort((a, b) => a.gap - b.gap || b.hits.length - a.hits.length)
+    .map(({ phrase, hits, gap, size }) => ({
+      count: hits.length,
+      paragraphs: hits.map((h) => h.paragraph),
+      closestGap: gap,
+      firstWord: hits[0].start + 1,
+      wordCount: size,
+      ...(policy.includePhrases ? { phrase } : {}),
+    }));
+}
+
 const Stats = z.object({
   words: z.number(),
   sentences: z.number(),
@@ -107,6 +236,7 @@ const Result = z.object({
   draft: Stats,
   samples: z.array(z.object({ name: z.string(), stats: Stats })),
   findings: z.array(z.string()),
+  repetitions: z.array(Repeat).optional(),
 });
 
 const TierSchema = z.object({
@@ -293,7 +423,7 @@ const VoiceProfileSchema = z.object({
  */
 export const model = {
   type: "@dougschaefer/writing-voice",
-  version: "2026.12.28.3",
+  version: "2026.12.28.4",
   globalArguments: VoiceGlobalArgsSchema,
   resources: {
     learning: {
@@ -592,7 +722,14 @@ export const model = {
             }
           }
         }
+        const repeats = repetitions(args.draft, policy);
+        if (repeats.length) {
+          findings.push(
+            "Review recurring wording at the indicated paragraphs for deliberate emphasis or necessary terminology.",
+          );
+        }
         const result = Result.parse({
+          repetitions: repeats,
           mode: args.mode,
           policy,
           draft,
