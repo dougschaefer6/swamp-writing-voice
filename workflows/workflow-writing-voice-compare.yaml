@@ -1,5 +1,5 @@
 id: c502d2f3-cd82-4988-b7a7-bb4b0d252aab
-name: writing-voice-compare
+name: "@dougschaefer/writing-voice-compare"
 description: Shuffle supplied drafts for a blind comparison.
 inputs:
   properties:

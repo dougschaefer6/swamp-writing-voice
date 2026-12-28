@@ -113,7 +113,7 @@ The workflow calls the local model. It returns measurements and guidance.
 The consuming agent handles semantic repetition, tone and rewriting.
 
 ```bash
-swamp workflow run writing-voice-review --json --input '{
+swamp workflow run @dougschaefer/writing-voice-review --json --input '{
   "instance":"my-voice", "mode":"document", "tier":"diary",
   "intent":"describe", "references":["field-note"],
   "draft":"The violets opened by the shed this morning."
@@ -183,7 +183,7 @@ Use short lowercase identifiers containing letters, digits or hyphens.
 Use one stable opaque evidence ID per independent source event.
 
 ```bash
-swamp workflow run writing-voice-learn --json --input '{
+swamp workflow run @dougschaefer/writing-voice-learn --json --input '{
   "instance":"my-voice",
   "proposal":{"name":"explain-cost","source":"conversation","evidenceId":"event-1",
     "kind":"observation","mode":"conversation","guidance":"Explain cost estimates briefly."}
@@ -227,7 +227,7 @@ text first. Submit identical briefs to the writers separately. The workflow
 accepts completed drafts and makes no external model calls.
 
 ```bash
-swamp workflow run writing-voice-compare --json --input '{
+swamp workflow run @dougschaefer/writing-voice-compare --json --input '{
   "instance":"my-voice","name":"garden-1",
   "candidates":[{"source":"author","text":"The beans are up."},
                 {"source":"model-a","text":"Our beans sprouted today."}]
