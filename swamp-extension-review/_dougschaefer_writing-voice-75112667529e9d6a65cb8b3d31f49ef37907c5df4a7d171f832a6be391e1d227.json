@@ -1,0 +1,82 @@
+{
+  "extension": "@dougschaefer/writing-voice",
+  "version": "2026.12.28.6",
+  "reviewedAt": "2026-12-28T19:27:06.947309Z",
+  "dimensions": [
+    {
+      "id": "credentials-secrets",
+      "verdict": "pass",
+      "note": "Local resources only, no credentials"
+    },
+    {
+      "id": "logging-quality",
+      "verdict": "pass",
+      "note": "Structured method messages omit draft bodies"
+    },
+    {
+      "id": "error-handling",
+      "verdict": "issue",
+      "note": "Missing ledger may surface a CEL error before preflight. Approval fails closed."
+    },
+    {
+      "id": "testing-completeness",
+      "verdict": "pass",
+      "note": "26 tests including YAML dependencies, plus isolated gate exercises"
+    },
+    {
+      "id": "idempotency-resilience",
+      "verdict": "pass",
+      "note": "Revision, evidence and ballot guards reject duplicate decisions. Direct method access requires separate grants."
+    },
+    {
+      "id": "api-contracts",
+      "verdict": "na",
+      "note": "No external API"
+    },
+    {
+      "id": "resource-management",
+      "verdict": "pass",
+      "note": "No external handles or pagination"
+    },
+    {
+      "id": "published-surface-hygiene",
+      "verdict": "pass",
+      "note": "Synthetic tests and configurable instance names. Workflow history can retain text as documented."
+    },
+    {
+      "id": "schema-strictness",
+      "verdict": "pass",
+      "note": "Zod schemas checked against resource writes and synthetic fixtures"
+    },
+    {
+      "id": "lifetime-gc",
+      "verdict": "pass",
+      "note": "Nine durable resource specs with bounded version history"
+    },
+    {
+      "id": "crud-completeness",
+      "verdict": "na",
+      "note": "Local versioned resources and retirement, no remote CRUD"
+    },
+    {
+      "id": "preflight-checks",
+      "verdict": "pass",
+      "note": "Preflight checks eligibility and decision checks revision again"
+    },
+    {
+      "id": "instance-names",
+      "verdict": "pass",
+      "note": "Distinct resource prefixes and one shared ledger schema"
+    },
+    {
+      "id": "data-access",
+      "verdict": "pass",
+      "note": "Context reads and writes, no direct store access"
+    },
+    {
+      "id": "version-upgrades",
+      "verdict": "pass",
+      "note": "Optional inputs and defaults preserve existing profiles"
+    }
+  ]
+}
