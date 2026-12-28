@@ -1,0 +1,82 @@
+{
+  "extension": "@dougschaefer/writing-voice",
+  "version": "2026.12.28.4",
+  "reviewedAt": "2026-12-28T17:42:57.704351Z",
+  "dimensions": [
+    {
+      "id": "credentials-secrets",
+      "verdict": "pass",
+      "note": "No credentials or external service calls. Author input may persist in Swamp history as documented."
+    },
+    {
+      "id": "logging-quality",
+      "verdict": "issue",
+      "note": "Legacy methods log operation or artifact names. New methods rely on Swamp execution reports without dedicated start and finish messages."
+    },
+    {
+      "id": "error-handling",
+      "verdict": "pass",
+      "note": "Rejects invalid scopes, stale decisions, duplicate evidence and invalid ballots. Resource write failures propagate."
+    },
+    {
+      "id": "testing-completeness",
+      "verdict": "pass",
+      "note": "14 Deno tests cover legacy profiles, synthetic individual voices, selection, repetition, permission checks, revisions and ballot validation. Synthetic Swamp workflow runs exercise persistence."
+    },
+    {
+      "id": "idempotency-resilience",
+      "verdict": "issue",
+      "note": "Comparison writes a key before its ballot. If interrupted between writes, use a fresh trial name. Duplicate votes and evidence are rejected."
+    },
+    {
+      "id": "api-contracts",
+      "verdict": "na",
+      "note": "Local Swamp resources only. No remote provider."
+    },
+    {
+      "id": "resource-management",
+      "verdict": "pass",
+      "note": "No open files or sockets. Draft analysis and ledger processing run in memory."
+    },
+    {
+      "id": "published-surface-hygiene",
+      "verdict": "pass",
+      "note": "Rechecked corrected manifest against the three Git-tracked scoped workflow files. No changes to code, examples or authorization. Leak scan clean."
+    },
+    {
+      "id": "schema-strictness",
+      "verdict": "pass",
+      "note": "Validated nested learning settings, revision and mode, strict sample metadata. Legacy tier, audience and document schema extensions retained."
+    },
+    {
+      "id": "lifetime-gc",
+      "verdict": "pass",
+      "note": "Explicit infinite lifetime with five profile versions and three per other resource. Retired entries remain in the ledger as documented."
+    },
+    {
+      "id": "crud-completeness",
+      "verdict": "na",
+      "note": "Local analysis and versioned observations. No external objects to manage."
+    },
+    {
+      "id": "preflight-checks",
+      "verdict": "pass",
+      "note": "Input validation and source opt-in checked before learning writes. No remote dependencies."
+    },
+    {
+      "id": "instance-names",
+      "verdict": "pass",
+      "note": "Nine resource specs use distinct names or prefixes. Propose and decide share a validated learning-log shape."
+    },
+    {
+      "id": "data-access",
+      "verdict": "pass",
+      "note": "Reads and writes through behavior context. Guidance strips evidence and edits. Blinding is presentation only."
+    },
+    {
+      "id": "version-upgrades",
+      "verdict": "pass",
+      "note": "New fields optional on existing profiles and references. Legacy document and individual round trip tests pass."
+    }
+  ]
+}
