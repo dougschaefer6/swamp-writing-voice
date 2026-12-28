@@ -337,3 +337,27 @@ A kill-list phrase found in an approved human sample
 is a possible conflict. The rule stays in force. No changes are learned.
 For a blind comparison, run compare, show only the labeled options to a
 fresh reviewer and retain the key separately until votes have been recorded.
+
+### Comparing passages with different purposes
+
+The optional review input `paragraphRoles` and reference metadata field of
+the same name take an ordered array of owner-defined labels. For example,
+a two-paragraph piece could use `["instruction","explanation"]`. Label the
+selected sampleLines excerpt only. Count blank-line-separated prose blocks
+after excluding headings, list items and code. An empty label skips that
+block. An omitted or empty array disables grouping for that text. A nonempty
+array must align exactly. The review reports draft measurements and eligible
+source measurements by matching role, without guessing the register from
+sentence length. Use neutral labels since the report retains them.
+
+List expressions to check in `fidelity.expressions`. The report uses one-based
+indices, counts in the two drafts and supporting approved source names.
+Matching ignores case and tokenizes within sentences. A removal notice
+invites review. It never inserts a phrase. For deliberate repetition use
+the existing allowPhrases setting. Neither setting overrides an explicit
+killList entry or a factual correction. Keep private vocabulary in the
+instance because report policy includes its settings.
+
+Assess authenticity, readability and effectiveness independently. Only a
+human can decide if the text served its audience. The companion skill
+describes the review. No overall score is inferred.

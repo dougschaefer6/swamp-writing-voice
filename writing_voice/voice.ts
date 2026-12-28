@@ -11,7 +11,9 @@ import { z } from "npm:zod@4.3.6";
 // antiPatterns) earn their schemas because they're enumerable and the AI
 // needs to be able to index into them by name.
 
+const Roles = z.array(z.string().trim().max(80));
 const FidelityPolicy = z.object({
+  expressions: z.array(z.string().trim().min(1)).default([]),
   qualifiers: z.array(z.string().trim().min(1)).default([]),
   connectors: z.array(z.string().trim().min(1)).default([]),
   commands: z.array(z.string().trim().min(1)).default([]),
@@ -42,6 +44,7 @@ const Economy = z.object({
 const ReviewInput = z.object({
   draft: z.string().trim().min(1),
   previousDraft: z.string().optional(),
+  paragraphRoles: Roles.default([]),
   relatedDrafts: z.array(z.string().trim().min(1)).default([]),
   mode: z.enum(["conversation", "document"]),
   references: z.array(z.string().min(1)).default([]),
@@ -532,7 +535,23 @@ function weightedMedian(refs: Style[], key: keyof Style) {
   }
   return (at(Math.floor((n - 1) / 2)) + at(Math.floor(n / 2))) / 2;
 }
+const RoleEvidence = z.object({
+  role: z.string(),
+  paragraphs: z.array(z.number()),
+  draft: Style,
+  sources: z.array(
+    z.object({ name: z.string(), provenance: z.string(), metrics: Style }),
+  ),
+});
+const ExpressionEvidence = z.object({
+  index: z.number(),
+  sources: z.array(z.string()),
+  draftCount: z.number(),
+  previousCount: z.number().optional(),
+});
 const Fidelity = z.object({
+  contexts: z.array(RoleEvidence).optional(),
+  expressions: z.array(ExpressionEvidence).optional(),
   draft: Style,
   previous: Style.optional(),
   sources: z.array(
@@ -615,6 +634,48 @@ function style(text: string, config: z.infer<typeof FidelityPolicy>): Style {
     commandRun,
   };
 }
+// Use supplied roles only. Guessing purpose from sentence length would
+// reward the very rhythm the review is supposed to evaluate.
+function passages(text: string, roles: string[], label: string) {
+  const blocks = proseText(text).split(/\n\s*\n/).map((b) =>
+    b.replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s.*$/gm, "")
+  ).filter((b) => words(b).length);
+  if (roles.length && blocks.length !== roles.length) {
+    throw Error(
+      "Paragraph role count mismatch for " + label + " (expected " +
+        blocks.length + ")",
+    );
+  }
+  const groups = new Map<string, { paragraphs: number[]; text: string[] }>();
+  roles.forEach((role, i) => {
+    if (!role) return;
+    const group = groups.get(role) ?? { paragraphs: [], text: [] };
+    group.paragraphs.push(i + 1);
+    group.text.push(blocks[i]);
+    groups.set(role, group);
+  });
+  return { blocks, groups };
+}
+function expressionCount(blocks: string[], value: string) {
+  const target = words(normalize(value));
+  if (!target.length) return 0;
+  let n = 0;
+  for (const block of blocks) {
+    for (
+      const { segment } of new Intl.Segmenter("en", { granularity: "sentence" })
+        .segment(joinWraps(block))
+    ) {
+      const tokens = words(normalize(segment));
+      for (let i = 0; i < tokens.length; i++) {
+        if (target.every((t, j) => tokens[i + j] === t)) {
+          n++;
+          i += target.length - 1;
+        }
+      }
+    }
+  }
+  return n;
+}
 const Result = z.object({
   fidelity: Fidelity.optional(),
   mode: ReviewInput.shape.mode,
@@ -660,6 +721,7 @@ const AntiPatternSchema = z.object({
 }).passthrough();
 
 const ReferenceMetadata = z.object({
+  paragraphRoles: Roles.optional(),
   sampleLines: z.object({
     start: z.number().int().positive(),
     end: z.number().int().positive(),
@@ -1113,6 +1175,30 @@ export const model = {
             observations: [],
           }
           : undefined;
+        if (args.paragraphRoles.length && !cfg) {
+          throw Error("Paragraph roles require fidelity settings");
+        }
+        if (cfg && fidelity) {
+          const draft = passages(args.draft, args.paragraphRoles, "draft");
+          const prior = fidelity.previous && args.previousDraft
+            ? passages(args.previousDraft, [], "previous").blocks
+            : undefined;
+          fidelity.contexts = Array.from(
+            draft.groups,
+            ([role, part]) => ({
+              role,
+              paragraphs: part.paragraphs,
+              draft: style(part.text.join("\n\n"), cfg),
+              sources: [],
+            }),
+          );
+          fidelity.expressions = cfg.expressions.map((term, index) => ({
+            index: index + 1,
+            sources: [],
+            draftCount: expressionCount(draft.blocks, term),
+            previousCount: prior ? expressionCount(prior, term) : undefined,
+          }));
+        }
         const findings: string[] = [];
         const clean = normalize(proseText(args.draft)).replace(/\s+/g, " ");
         const contains = (value: string, annotated = false, target = clean) => {
@@ -1230,6 +1316,22 @@ export const model = {
               metrics: eligible ? metrics : undefined,
             });
             if (!eligible) continue;
+            const parts = passages(text, m?.paragraphRoles ?? [], name);
+            for (const ctx of fidelity.contexts ?? []) {
+              const part = parts.groups.get(ctx.role);
+              if (part) {
+                ctx.sources.push({
+                  name,
+                  provenance,
+                  metrics: style(part.text.join("\n\n"), cfg),
+                });
+              }
+            }
+            for (const exp of fidelity.expressions ?? []) {
+              if (
+                expressionCount(parts.blocks, cfg.expressions[exp.index - 1])
+              ) exp.sources.push(name);
+            }
             const sample = normalize(proseText(text)).replace(/\s+/g, " ");
             g.killList.forEach((term, i) => {
               if (contains(term, true, sample)) {
@@ -1288,6 +1390,20 @@ export const model = {
         }
         if (fidelity) {
           const { draft: now, previous, observations, sources } = fidelity;
+          for (const ctx of fidelity.contexts ?? []) {
+            if (!ctx.sources.length) {
+              observations.push("No matching reference for role " + ctx.role);
+            }
+          }
+          for (const exp of fidelity.expressions ?? []) {
+            if (exp.sources.length && exp.previousCount && !exp.draftCount) {
+              observations.push(
+                "Expression " + exp.index + " disappeared despite support in " +
+                  exp.sources.length +
+                  " sample(s). Check whether the edit improved clarity or accuracy.",
+              );
+            }
+          }
           if (!previous?.words) {
             observations.push(
               "No previous draft prose. Edit comparison skipped.",

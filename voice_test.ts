@@ -514,3 +514,56 @@ Deno.test("fidelity reports absent prior draft and keeps editorial samples", asy
   );
   assert.equal(r.samples.length, 1);
 });
+
+async function contextProbe(roles: string[], provenance = "original") {
+  const method = model.methods.review;
+  const args = method.arguments.parse({
+    draft:
+      "# Header\n\nTry it.\n\nIt works because the roots are deep.\n\n- [Link](https://example.org)",
+    mode: "document",
+    paragraphRoles: roles,
+    previousDraft: "As it happens, it works.",
+    references: ["notes"],
+  });
+  const result = await method.execute(args, {
+    ...capture,
+    globalArgs: model.globalArguments.parse({
+      ...base,
+      editorialEconomy: {
+        document: {
+          fidelity: { expressions: ["as it happens", "never present"] },
+        },
+      },
+    }),
+    readResource: () =>
+      Promise.resolve({
+        content:
+          "Annotation\nAs it happens, the roots reach the water deep below.\n\nDig here.",
+        metadata: {
+          approved: true,
+          provenance,
+          sampleLines: { start: 2, end: 4 },
+          paragraphRoles: ["reason", "step"],
+        },
+      }),
+  });
+  return model.resources.review.schema.parse(
+    (result.dataHandles[0] as { data: unknown }).data,
+  ).fidelity!;
+}
+Deno.test("register follows role labels across reordered passages and excerpt ranges", async () => {
+  const r = await contextProbe(["step", "reason"]);
+  assert.equal(r.contexts?.[0].sources[0].metrics.words, 2);
+  assert.equal(r.contexts?.[1].sources[0].metrics.words, 10);
+  assert.deepEqual(r.expressions?.[0].sources, ["notes"]);
+  assert.deepEqual(r.expressions?.[1].sources, []);
+  assert.match(r.observations.join(" "), /Expression 1 disappeared/);
+  assert.doesNotMatch(JSON.stringify(r), /roots|as it happens/i);
+  await assert.rejects(contextProbe(["step"]), /role count mismatch/);
+});
+Deno.test("generated material cannot establish expression or register evidence", async () => {
+  const r = await contextProbe(["step", "reason"], "generated");
+  assert.deepEqual(r.contexts?.[0].sources, []);
+  assert.deepEqual(r.expressions?.[0].sources, []);
+  assert.doesNotMatch(r.observations.join(" "), /disappeared/);
+});

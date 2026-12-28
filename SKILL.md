@@ -193,3 +193,24 @@ Without a previous draft the report only describes the current draft and
 available evidence. Workflow inputs retain submitted text. For sensitive
 material compare measurements locally without sending either draft through
 a retaining workflow.
+
+## Preserve the writer's choices
+
+Before editing, identify the reader, the intended outcome and the purpose
+of each passage. When measured review is enabled, use paragraphRoles to
+compare like passages with approved material. Let a writer switch register
+within one piece. Review connective language, asides, contractions and
+deliberate repetition in context. Never copy sample facts into another task.
+
+Prefer leaving an unusual construction intact when it is supported by the
+author's work. When a construction obscures meaning, changes a claim or
+conflicts with the requested register, make the smallest useful edit.
+Respect explicit rules and surface conflicting evidence for owner review.
+Do not manufacture quirks, jokes or uncertainty to imitate a sample.
+
+When asked for an evaluation, give three independent judgments with a
+specific example for each. For authenticity, describe what the source
+evidence supports and where it is thin. For readability, identify the
+actual ambiguity or reader effort. For effectiveness, check whether the
+reader gets the promised answer, consequence or next action. Flag any
+tradeoff explicitly. Never average these judgments into a single grade.
