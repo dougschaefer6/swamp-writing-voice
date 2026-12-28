@@ -8,11 +8,16 @@ repository if your agent needs it.
 
 ## Methods
 
-The model has four methods. `get` renders the profile defined in the instance's
+`get` renders the profile defined in the instance's
 global arguments, and references and corrections accumulate separately.
 
 | Method | Description | Arguments |
 |--------|-------------|-----------|
+| `propose` | Record an observation, vocabulary preference or correction | `proposal` |
+| `decide` | Reinforce, approve or retire | `name`, `revision`, `action`, optional `evidence` |
+| `guidance` | Refresh approved preferences | None |
+| `compare` | Shuffle drafts into a ballot | `name`, `candidates` |
+| `vote` | Record a choice and reveal authors | `name`, `label`, optional `notes` |
 | `review` | Measure a draft and resolve editorial settings | `draft`, `mode`, optional context and references |
 | `get` | Write the full voice profile to versioned data | None |
 | `add-reference` | Store an annotated writing example for pattern-matching | `name` (string), `content` (markdown), optional `metadata` |
@@ -129,6 +134,90 @@ segmentation. Blank lines separate paragraphs. Markdown headings and fenced
 backtick code are excluded from word totals. Duplicate detection compares
 sentences of four or more words ignoring case and punctuation. Base editing
 decisions on meaning. Small samples and mixed document types can skew medians.
+
+## Learning from edits and conversations
+
+Learning is off by default. The agent or author proposes observations.
+Swamp stores and filters them. There is no background listener or model
+training. Use a private instance and add only the sources you want to its
+global arguments, then run `get` again.
+
+```yaml
+learning:
+  enabled: true
+  sources: [conversation, document, correction]
+  storeEditPairs: false
+```
+
+The following synthetic example keeps a preference specific to conversations.
+Use short lowercase identifiers containing letters, digits or hyphens.
+Use one stable opaque evidence ID per independent source event.
+
+```bash
+swamp workflow run writing-voice-learn --json --input '{
+  "instance":"my-voice",
+  "proposal":{"name":"explain-cost","source":"conversation","evidenceId":"event-1",
+    "kind":"observation","mode":"conversation","guidance":"Explain cost estimates briefly."}
+}'
+swamp model method run my-voice decide --json --input '{
+  "name":"explain-cost","revision":1,"action":"reinforce",
+  "evidence":{"source":"conversation","evidenceId":"event-2"}
+}'
+swamp data get my-voice learning-log --json
+```
+
+The owner reviews the observation and revision before authorizing approval.
+Only the owner or an agent acting on that instruction should run the next step.
+Authorization is a consumer responsibility. Swamp checks state and revision.
+
+```bash
+swamp model method run my-voice decide --json --input '{
+  "name":"explain-cost","revision":2,"action":"approve"
+}'
+swamp model method run my-voice guidance --json
+swamp data get my-voice approved-guidance --json
+```
+
+Refresh guidance before each use. Only currently enabled sources qualify.
+Use mode `conversation` or `document` and optionally restrict to a configured
+tier. For vocabulary set kind to `vocabulary` and supply `expression`. For
+corrections use `correction` as both source and kind. Optional `edit` holds
+`original` and `revision` strings only when storeEditPairs is enabled.
+Write guidance as a reusable preference without copying private passages.
+
+Each decision increments the revision. To withdraw guidance use action
+`retire` and the current revision. Retirement is final for that name.
+Refresh guidance again. Retirement and disabling learning leave historical
+data intact. The learning log includes all entries, even retired ones.
+Drafting consumers should read only freshly refreshed approved guidance.
+
+## Blind comparison
+
+Use two to 26 distinct drafts and unique source labels. Remove self-identifying
+text first. Submit identical briefs to the writers separately. The workflow
+accepts completed drafts and makes no external model calls.
+
+```bash
+swamp workflow run writing-voice-compare --json --input '{
+  "instance":"my-voice","name":"garden-1",
+  "candidates":[{"source":"author","text":"The beans are up."},
+                {"source":"model-a","text":"Our beans sprouted today."}]
+}'
+swamp data get my-voice ballot-garden-1 --json
+```
+
+Share only the ballot options. Once the reviewer chooses, substitute their
+actual label below. One vote reveals sources in ballot order.
+
+```bash
+swamp model method run my-voice vote --json --input '{"name":"garden-1","label":"B"}'
+swamp data get my-voice result-garden-1 --json
+```
+
+Blinding is presentational. Anyone who can read the key or workflow history
+can identify sources. Keep drafts, edit pairs and observations out of shared
+repositories and use only material authorized for storage. Inputs, reports
+and versioned resources can persist indefinitely.
 
 ## License
 

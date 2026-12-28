@@ -157,7 +157,101 @@ const ReferenceMetadata = z.object({
   referencePriority: z.enum(["low", "normal", "high"]).optional(),
 }).strict();
 
+const Source = z.enum(["conversation", "document", "correction"]);
+const Learning = z.object({
+  enabled: z.boolean(),
+  sources: z.array(Source),
+  storeEditPairs: z.boolean().default(false),
+}).strict();
+const Id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
+const Text = z.string().trim().min(1);
+const Evidence = z.object({ source: Source, evidenceId: Id }).strict();
+const Proposal = Evidence.extend({
+  name: Id,
+  kind: z.enum(["observation", "vocabulary", "correction"]),
+  guidance: Text,
+  mode: z.enum(["conversation", "document"]),
+  tier: Text.optional(),
+  expression: Text.optional(),
+  edit: z.object({ original: Text, revision: Text }).strict().optional(),
+}).strict();
+const Entry = Proposal.omit({ source: true, evidenceId: true }).extend({
+  status: z.enum(["observed", "reinforced", "approved", "retired"]),
+  evidence: z.array(Evidence),
+  revision: z.number().int().positive(),
+});
+const Ledger = z.object({ entries: z.array(Entry) });
+const Decision = z.object({
+  name: Id,
+  revision: z.number().int().positive(),
+  action: z.enum(["reinforce", "approve", "retire"]),
+  evidence: Evidence.optional(),
+});
+type Context = {
+  globalArgs: z.infer<typeof VoiceGlobalArgsSchema>;
+  readResource: (name: string) => Promise<unknown>;
+  writeResource: (
+    spec: string,
+    name: string,
+    data: Record<string, unknown>,
+  ) => Promise<unknown>;
+};
+async function ledger(context: Pick<Context, "readResource">) {
+  const data = await context.readResource("learning-log");
+  return Ledger.parse(data ?? { entries: [] });
+}
+function requireSource(context: Context, source: z.infer<typeof Source>) {
+  const settings = context.globalArgs.learning;
+  if (!settings?.enabled || !settings.sources.includes(source)) {
+    throw Error("Learning disabled for this source");
+  }
+}
+async function save(context: Context, entries: z.infer<typeof Entry>[]) {
+  return {
+    dataHandles: [
+      await context.writeResource(
+        "learning",
+        "learning-log",
+        Ledger.parse({ entries }),
+      ),
+    ],
+  };
+}
+const Guidance = Entry.pick({
+  name: true,
+  kind: true,
+  mode: true,
+  tier: true,
+  expression: true,
+  guidance: true,
+}).strip();
+async function approved(context: Context) {
+  const settings = context.globalArgs.learning;
+  if (!settings?.enabled) return [];
+  const { entries } = await ledger(context);
+  return entries.filter((e) =>
+    e.status === "approved" &&
+    e.evidence.every((x) => settings.sources.includes(x.source))
+  ).map((e) => Guidance.parse(e));
+}
+const Candidate = z.object({ source: Text, text: Text }).strict();
+const Compare = z.object({
+  name: Id,
+  candidates: z.array(Candidate).min(2).max(26),
+});
+const Ballot = z.object({
+  options: z.array(z.object({ label: Text, text: Text })),
+});
+const Key = z.object({ sources: z.array(Text) });
+const Vote = z.object({
+  name: Id,
+  label: z.string().regex(/^[A-Z]$/),
+  notes: Text.optional(),
+});
+const Outcome = Vote.extend({ winner: Text, sources: z.array(Text) });
+
 const VoiceGlobalArgsSchema = z.object({
+  learning: Learning.optional(),
   editorialEconomy: Economy.optional(),
   organizationName: z.string().optional(),
   individualName: z.string().optional(),
@@ -172,6 +266,7 @@ const VoiceGlobalArgsSchema = z.object({
 });
 
 const VoiceProfileSchema = z.object({
+  learning: Learning.optional(),
   editorialEconomy: Economy.optional(),
   organizationName: z.string().optional(),
   individualName: z.string().optional(),
@@ -198,9 +293,40 @@ const VoiceProfileSchema = z.object({
  */
 export const model = {
   type: "@dougschaefer/writing-voice",
-  version: "2026.12.28.2",
+  version: "2026.12.28.3",
   globalArguments: VoiceGlobalArgsSchema,
   resources: {
+    learning: {
+      description: "Voice learning data",
+      schema: Ledger,
+      lifetime: "infinite",
+      garbageCollection: 3,
+    },
+    guidance: {
+      description: "Voice guidance data",
+      schema: z.object({ entries: z.array(Guidance) }),
+      lifetime: "infinite",
+      garbageCollection: 3,
+    },
+    ballot: {
+      description: "Voice ballot data",
+      schema: Ballot,
+      lifetime: "infinite",
+      garbageCollection: 3,
+    },
+    key: {
+      description: "Voice key data",
+      schema: Key,
+      lifetime: "infinite",
+      garbageCollection: 3,
+    },
+    result: {
+      description: "Voice result data",
+      schema: Outcome,
+      lifetime: "infinite",
+      garbageCollection: 3,
+    },
+
     review: {
       description: "Editorial review metrics",
       schema: Result,
@@ -238,6 +364,147 @@ export const model = {
     },
   },
   methods: {
+    "propose": {
+      description: "Record a proposed preference for later human review.",
+      arguments: z.object({ proposal: Proposal }),
+      execute: async (
+        { proposal }: { proposal: z.infer<typeof Proposal> },
+        context: Context,
+      ) => {
+        const { source, evidenceId, ...item } = Proposal.parse(proposal);
+        requireSource(context, source);
+        if (
+          item.tier &&
+          !context.globalArgs.tiers.some((t) => t.name === item.tier)
+        ) throw Error("Unknown tier");
+        if ((item.kind === "vocabulary") !== !!item.expression) {
+          throw Error("Only vocabulary requires an expression");
+        }
+        if ((item.kind === "correction") !== (source === "correction")) {
+          throw Error("Corrections require correction evidence");
+        }
+        if (
+          item.edit &&
+          (item.kind !== "correction" ||
+            !context.globalArgs.learning?.storeEditPairs ||
+            item.edit.original === item.edit.revision)
+        ) throw Error("Edit pair disabled or invalid");
+        const { entries } = await ledger(context);
+        if (entries.some((e) => e.name === item.name)) {
+          throw Error(
+            "Name already used. Reinforce the existing observation or use a new name.",
+          );
+        }
+        entries.push({
+          ...item,
+          evidence: [{ source, evidenceId }],
+          revision: 1,
+          status: "observed",
+        });
+        return save(context, entries);
+      },
+    },
+    "decide": {
+      description:
+        "Reinforce, explicitly approve or retire a specific revision.",
+      arguments: Decision,
+      execute: async (args: z.infer<typeof Decision>, context: Context) => {
+        const { entries } = await ledger(context);
+        const item = entries.find((e) => e.name === args.name);
+        if (
+          !item || item.revision !== args.revision || item.status === "retired"
+        ) throw Error("Missing, stale or retired preference");
+        if (args.action !== "reinforce" && args.evidence) {
+          throw Error("Unexpected evidence");
+        }
+        if (args.action === "retire") item.status = "retired";
+        else {
+          for (const e of item.evidence) requireSource(context, e.source);
+          if (args.action === "approve") {
+            if (item.status === "approved") throw Error("Already approved");
+            item.status = "approved";
+          } else {
+            const evidence = args.evidence;
+            if (
+              !evidence ||
+              item.evidence.some((e) => e.evidenceId === evidence.evidenceId)
+            ) throw Error("Independent evidence required");
+            requireSource(context, evidence.source);
+            item.evidence.push(evidence);
+            if (item.status !== "approved") item.status = "reinforced";
+          }
+        }
+        item.revision++;
+        return save(context, entries);
+      },
+    },
+    "guidance": {
+      description:
+        "Return only approved preferences from currently enabled sources.",
+      arguments: z.object({}),
+      execute: async (_args: Record<string, never>, context: Context) => ({
+        dataHandles: [
+          await context.writeResource("guidance", "approved-guidance", {
+            entries: await approved(context),
+          }),
+        ],
+      }),
+    },
+    "compare": {
+      description:
+        "Shuffle supplied candidates for a blind review. Share only the ballot.",
+      arguments: Compare,
+      execute: async (args: z.infer<typeof Compare>, context: Context) => {
+        const { name, candidates } = Compare.parse(args);
+        for (const field of ["source", "text"] as const) {
+          if (
+            new Set(candidates.map((c) => c[field])).size !== candidates.length
+          ) throw Error("Use distinct sources and drafts");
+        }
+        if (await context.readResource("key-" + name)) {
+          throw Error("Comparison name already used");
+        }
+        for (let i = candidates.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+        }
+        const key = await context.writeResource("key", "key-" + name, {
+          sources: candidates.map((c) => c.source),
+        });
+        const ballot = await context.writeResource("ballot", "ballot-" + name, {
+          options: candidates.map((c, i) => ({
+            label: String.fromCharCode(65 + i),
+            text: c.text,
+          })),
+        });
+        return { dataHandles: [key, ballot] };
+      },
+    },
+    "vote": {
+      description:
+        "Record the reviewer choice once and reveal sources in ballot order.",
+      arguments: Vote,
+      execute: async (args: z.infer<typeof Vote>, context: Context) => {
+        const { sources } = Key.parse(
+          await context.readResource("key-" + args.name),
+        );
+        const winner = sources[args.label.charCodeAt(0) - 65];
+        if (
+          !winner || !await context.readResource("ballot-" + args.name) ||
+          await context.readResource("result-" + args.name)
+        ) throw Error("Invalid ballot or already decided");
+        return {
+          dataHandles: [
+            await context.writeResource("result", "result-" + args.name, {
+              ...args,
+              winner,
+              sources,
+            }),
+          ],
+        };
+      },
+    },
+
     "review": {
       description:
         "Measure a draft against selected references and return editorial guidance.",

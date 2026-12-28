@@ -1,0 +1,22 @@
+id: c502d2f3-cd82-4988-b7a7-bb4b0d252aab
+name: writing-voice-compare
+description: Shuffle supplied drafts for a blind comparison.
+inputs:
+  properties:
+    instance: {type: string}
+    name: {type: string}
+    candidates: {type: array, items: {type: object, additionalProperties: true}}
+  required: [instance, name, candidates]
+jobs:
+  - name: compare
+    steps:
+      - name: compare
+        task:
+          type: model_method
+          modelIdOrName: ${{ inputs.instance }}
+          methodName: compare
+          inputs:
+            name: ${{ inputs.name }}
+            candidates: ${{ inputs.candidates }}
+        allowFailure: false
+version: 1
