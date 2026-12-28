@@ -116,6 +116,13 @@ reference names without the reference- prefix and applicable context fields
 `editorial-review` resource from that run. Treat statistics as context. Avoid
 padding or cutting prose to hit an average.
 
+Check repeated words and phrases, especially in neighboring paragraphs.
+Use the review's repetitions, paragraph numbers and word positions when
+available. For an in-context review, look for the same patterns. Respect
+allowPhrases and deliberate repetition. Preserve necessary technical terms.
+When a qualifier adds nothing, try deleting it before reaching for a synonym.
+Never turn an observed expression into a requirement to use it.
+
 Apply the editorial pass yourself. Concise answers lead with the answer,
 balanced answers add relevant reasoning, and expansive answers allow detail.
 For light editing remove accidental repetition. Standard editing also trims
