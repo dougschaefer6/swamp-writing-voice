@@ -1,0 +1,82 @@
+{
+  "extension": "@dougschaefer/writing-voice",
+  "version": "2026.12.28.7",
+  "reviewedAt": "<ISO-8601 timestamp>",
+  "dimensions": [
+    {
+      "id": "credentials-secrets",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "logging-quality",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "error-handling",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "testing-completeness",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "idempotency-resilience",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "api-contracts",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "resource-management",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "published-surface-hygiene",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "schema-strictness",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "lifetime-gc",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "crud-completeness",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "preflight-checks",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "instance-names",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "data-access",
+      "verdict": "pending",
+      "note": ""
+    },
+    {
+      "id": "version-upgrades",
+      "verdict": "pending",
+      "note": ""
+    }
+  ]
+}
