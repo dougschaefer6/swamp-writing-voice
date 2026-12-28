@@ -13,9 +13,9 @@ labels:
   - documentation
   - professional-services
 workflows:
-  - workflows/workflow-writing-voice-learn.yaml
-  - workflows/workflow-writing-voice-compare.yaml
-  - workflows/workflow-writing-voice-review.yaml
+  - workflow-writing-voice-learn.yaml
+  - workflow-writing-voice-compare.yaml
+  - workflow-writing-voice-review.yaml
 models:
   - writing_voice/voice.ts
 
