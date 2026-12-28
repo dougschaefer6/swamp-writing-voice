@@ -355,3 +355,18 @@ Deno.test("rules retain prose and adjacent rotations collapse", () => {
     1,
   );
 });
+Deno.test("collection counts documents, describes structure, redacts shared wording", async () => {
+  const r = await review({
+    draft: "# What happened?\n\nWe tested a small sample today.",
+    relatedDrafts: [
+      "# Where?\n\nTry a small sample here.",
+      "# Which?\n\nPick a small sample first.",
+    ],
+  });
+  assert.match(
+    r.findings.join(" "),
+    /Shared phrase across 3 drafts at paragraph 1, word 3/,
+  );
+  assert.match(r.findings.join(" "), /Question headlines/);
+  assert.doesNotMatch(r.findings.join(" "), /small sample/);
+});

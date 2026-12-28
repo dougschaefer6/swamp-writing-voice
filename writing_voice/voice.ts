@@ -324,6 +324,124 @@ export function repetitions(text: string, policy: z.infer<typeof Policy> = {}) {
     }));
 }
 
+// Compare only signals present in the primary draft. Keep text out of
+// reports unless the owner explicitly enables phrase disclosure.
+function collection(texts: string[], policy: z.infer<typeof Policy>) {
+  const findings: string[] = [];
+  const watch = new Set(
+    (policy.watchPhrases ?? []).map((t) => words(normalize(t)).join(" "))
+      .filter(Boolean),
+  );
+  const allowed = (policy.allowPhrases ?? []).map((t) => words(normalize(t)))
+    .filter((t) => t.length);
+  const widths = new Set([3, ...Array.from(watch, (t) => t.split(" ").length)]);
+  const seg = new Intl.Segmenter("en", { granularity: "sentence" });
+  const terms = new Map<
+    string,
+    { kind: string; location: string; count: number }
+  >();
+  const structure = texts.map((text, d) => {
+    const seen = new Set<string>();
+    let p = 0, first = 0, last = 0;
+    const blocks = proseText(text).split(/\n\s*\n/);
+    for (const block of blocks) {
+      const body = joinWraps(block.replace(/^\s*#{1,6}\s.*$/gm, ""));
+      if (!words(body).length) continue;
+      p++;
+      let pos = 1;
+      for (const { segment } of seg.segment(body)) {
+        const tokens = words(normalize(segment));
+        if (!tokens.length) continue;
+        first ||= tokens.length;
+        last = tokens.length;
+        const masked = new Set<number>();
+        for (let i = 0; i < tokens.length; i++) {
+          for (const t of allowed) {
+            if (t.every((v, j) => tokens[i + j] === v)) {
+              t.forEach((_, j) => masked.add(i + j));
+            }
+          }
+        }
+        for (let i = 0; i < tokens.length; i++) {
+          for (const width of widths) {
+            if (i + width > tokens.length) continue;
+            const run = tokens.slice(i, i + width);
+            if (run.some((_, j) => masked.has(i + j))) continue;
+            const key = run.join(" ");
+            if (width !== 3 && !watch.has(key)) continue;
+            // A mid-sentence window ending in an article omits its noun.
+            if (i > 0 && !watch.has(key) && /^(a|an|the)$/.test(run[2])) {
+              continue;
+            }
+            const kind = watch.has(key)
+              ? "watch phrase"
+              : i === 0
+              ? "sentence opening"
+              : "phrase";
+            const id = kind + "|" + key;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            if (!d) {
+              terms.set(id, {
+                kind,
+                location: " at paragraph " + p + ", word " + (pos + i),
+                count: 1,
+              });
+            } else {
+              const entry = terms.get(id);
+              if (entry) entry.count++;
+            }
+          }
+        }
+        pos += tokens.length;
+      }
+    }
+    return {
+      first,
+      last,
+      ...measure(text),
+      question: /^#\s+.*\?\s*$/m.test(text),
+    };
+  });
+  for (const [id, t] of terms) {
+    if (t.count < (t.kind === "phrase" ? 3 : 2)) continue;
+    findings.push(
+      "Shared " + t.kind +
+        (policy.includePhrases ? " " + id.slice(id.indexOf("|") + 1) : "") +
+        " across " + t.count + " drafts" + t.location,
+    );
+  }
+  if (texts.length >= 3) {
+    const [base, ...peers] = structure;
+    for (
+      const key of [
+        "sentenceStdDev",
+        "medianParagraphWords",
+        "first",
+        "last",
+      ] as const
+    ) {
+      findings.push(
+        key + " (primary vs peer median): " + base[key] + " vs " +
+          median(peers.map((x) => x[key])) +
+          (key === "first" || key === "last" ? " words in sentence" : "") +
+          " (descriptive only)",
+      );
+    }
+    if (base.question && structure.filter((x) => x.question).length >= 3) {
+      findings.push("Question headlines recur in this collection");
+    }
+    if (
+      base.last > 0 && base.last <= 12 &&
+      structure.filter((x) => x.last > 0 && x.last <= 12).length >= 3
+    ) findings.push("Several drafts end with a sentence of 12 words or fewer");
+    if (structure.filter((x) => x.headings === base.headings).length >= 3) {
+      findings.push("Several drafts share a heading count of " + base.headings);
+    }
+  }
+  return findings;
+}
+
 const Stats = z.object({
   words: z.number(),
   sentences: z.number(),
@@ -528,7 +646,7 @@ const VoiceProfileSchema = z.object({
  */
 export const model = {
   type: "@dougschaefer/writing-voice",
-  version: "2026.12.28.6",
+  version: "2026.12.28.7",
   globalArguments: VoiceGlobalArgsSchema,
   resources: {
     learning: {
@@ -915,55 +1033,9 @@ export const model = {
           }
         }
         if (args.relatedDrafts.length && policy.checkRepetition !== false) {
-          // Count each opening once per document, independent of document length.
-          const openings = new Map<string, number>();
-          const locations = new Map<string, string>();
-          for (
-            const [doc, text] of [args.draft, ...args.relatedDrafts].entries()
-          ) {
-            let paragraph = 0;
-            const seen = new Set<string>();
-            for (const block of proseText(text).split(/\n\s*\n/)) {
-              if (!words(block.replace(/^\s*#{1,6}\s.*$/gm, "")).length) {
-                continue;
-              }
-              paragraph++;
-              let pos = 1;
-              for (
-                const { segment } of new Intl.Segmenter("en", {
-                  granularity: "sentence",
-                }).segment(joinWraps(block.replace(/^\s*#{1,6}\s.*$/gm, "")))
-              ) {
-                const tokens = words(normalize(segment));
-                if (tokens.length >= 3) {
-                  const key = tokens.slice(0, 3).join(" ");
-                  seen.add(key);
-                  if (!doc && !locations.has(key)) {
-                    locations.set(
-                      key,
-                      " at paragraph " + paragraph + ", word " + pos,
-                    );
-                  }
-                }
-                pos += tokens.length;
-              }
-            }
-            for (const start of seen) {
-              if (policy.allowPhrases?.some((p) => normalize(p) === start)) {
-                continue;
-              }
-              openings.set(start, (openings.get(start) ?? 0) + 1);
-            }
-          }
-          for (const [start, n] of openings) {
-            if (n >= 2 && locations.has(start)) {
-              findings.push(
-                "Shared sentence opening" +
-                  (policy.includePhrases ? " " + start : "") + " across " + n +
-                  " drafts" + locations.get(start),
-              );
-            }
-          }
+          findings.push(
+            ...collection([args.draft, ...args.relatedDrafts], policy),
+          );
         }
         const repeats = repetitions(args.draft, policy);
         if (repeats.length) {

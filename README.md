@@ -142,8 +142,14 @@ A sentence opener is flagged at three uses and at least 15% of sentences.
 Sentence-length standard deviation is descriptive, like the medians.
 
 For a series, pass additional texts in the optional `relatedDrafts` array.
-The review counts distinct drafts sharing the same first three words of a
-sentence. All other statistics describe the primary draft. Omit standard
+The review counts each draft once per signal. Sentence openings and watched
+phrases need two drafts. Other three-word sequences inside sentences need
+three. Locations refer to the primary draft. Allowed terms mask matching
+windows. With at least three drafts the report compares sentence rhythm,
+paragraph length and opening and closing sentence lengths with peer medians.
+Recurring question headlines, heading counts and short endings are prompts
+for editorial review. These checks cannot establish shared meaning or intent.
+Omit standard
 footers before comparing. Workflow inputs can retain all submitted drafts.
 
 ### Repeated wording
