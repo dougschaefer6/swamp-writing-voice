@@ -48,6 +48,10 @@ function median(values: number[]) {
     ? sorted[i]
     : (sorted[i - 1] + sorted[i]) / 2;
 }
+/**
+ * Measure English prose rhythm, paragraph lengths and repeated sentences.
+ * Excludes Markdown headings and fenced backtick code from word counts.
+ */
 export function measure(text: string) {
   const blocks = text.replace(/\r/g, "").replace(/^```[^]*?^```.*$/gm, "")
     .split(/\n\s*\n/);
@@ -106,6 +110,10 @@ const Repeat = z.object({
 const normalize = (value: string) =>
   value.normalize("NFC").toLowerCase().replaceAll("’", "'");
 type Hit = { paragraph: number; start: number };
+/**
+ * Find recurring phrases under the selected editorial policy.
+ * Positions are one-based. Matched text is omitted unless explicitly requested.
+ */
 export function repetitions(text: string, policy: z.infer<typeof Policy> = {}) {
   if (policy.checkRepetition === false) return [];
   const tokenize = (value: string) => words(normalize(value));
@@ -423,7 +431,7 @@ const VoiceProfileSchema = z.object({
  */
 export const model = {
   type: "@dougschaefer/writing-voice",
-  version: "2026.12.28.4",
+  version: "2026.12.28.5",
   globalArguments: VoiceGlobalArgsSchema,
   resources: {
     learning: {
