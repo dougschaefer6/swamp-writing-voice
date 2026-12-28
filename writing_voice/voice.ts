@@ -2,18 +2,7 @@ import { z } from "npm:zod@4.3.6";
 
 // @dougschaefer/writing-voice
 //
-// This model exists because every AI writes like it was trained on corporate
-// annual reports and has never had an opinion about anything. The voice profile
-// stored here is what makes the difference between
-// "technically correct and completely forgettable" and "sounds like an actual
-// organization with actual people who have actually done the work."
-//
-// Two methods: `get` writes the full voice profile to versioned data, and
-// `add-reference` stores annotated writing examples that the AI can
-// pattern-match against. The reference docs are what close the gap between
-// "follows the rules" and "actually sounds like us," because rules tell you
-// what to do and examples show you what it looks like when you do it well.
-//
+// Profiles, references and standalone anti-patterns have independent histories.
 // The schema below is intentionally flat and string-heavy for the big fields
 // (voiceIdentity, proseRules, positioningFramework) because voice definitions
 // are prose, not structured data, and forcing them into nested objects would
@@ -25,13 +14,13 @@ import { z } from "npm:zod@4.3.6";
 const TierSchema = z.object({
   name: z.string(),
   description: z.string(),
-  register: z.enum(["full", "polished", "formal"]),
+  register: z.string().optional(),
 }).passthrough();
 
 const AudienceSchema = z.object({
   name: z.string(),
   readingFor: z.string(),
-  depthLevel: z.enum(["strategic", "operational", "technical", "compliance"]),
+  depthLevel: z.string(),
   guidance: z.string(),
 }).passthrough();
 
@@ -53,12 +42,23 @@ const AntiPatternSchema = z.object({
   explanation: z.string(),
 }).passthrough();
 
+const ReferenceMetadata = z.object({
+  authorship: z.string().optional(),
+  sourceType: z.string().optional(),
+  tier: z.string().optional(),
+  audience: z.string().optional(),
+  intent: z.string().optional(),
+  approved: z.boolean().optional(),
+  referencePriority: z.enum(["low", "normal", "high"]).optional(),
+}).strict();
+
 const VoiceGlobalArgsSchema = z.object({
-  organizationName: z.string(),
+  organizationName: z.string().optional(),
+  individualName: z.string().optional(),
   voiceIdentity: z.string(),
   tiers: z.array(TierSchema),
   proseRules: z.string(),
-  positioningFramework: z.string(),
+  positioningFramework: z.string().optional(),
   documentTypes: z.array(DocumentTypeSchema),
   audiences: z.array(AudienceSchema),
   antiPatterns: z.array(AntiPatternSchema).optional().default([]),
@@ -66,11 +66,12 @@ const VoiceGlobalArgsSchema = z.object({
 });
 
 const VoiceProfileSchema = z.object({
-  organizationName: z.string(),
+  organizationName: z.string().optional(),
+  individualName: z.string().optional(),
   voiceIdentity: z.string(),
   tiers: z.array(TierSchema),
   proseRules: z.string(),
-  positioningFramework: z.string(),
+  positioningFramework: z.string().optional(),
   documentTypes: z.array(DocumentTypeSchema),
   audiences: z.array(AudienceSchema),
   antiPatterns: z.array(AntiPatternSchema),
@@ -78,7 +79,7 @@ const VoiceProfileSchema = z.object({
 }).passthrough();
 
 /**
- * `@dougschaefer/writing-voice` model — captures an organization's
+ * `@dougschaefer/writing-voice` model — captures an author's or organization's
  * documented writing voice as a structured, queryable profile.
  * The profile encodes tone tiers, target audiences, document-type
  * templates, anti-patterns, and a kill list of banned terms. Get
@@ -90,7 +91,7 @@ const VoiceProfileSchema = z.object({
  */
 export const model = {
   type: "@dougschaefer/writing-voice",
-  version: "2026.06.29.1",
+  version: "2026.12.28.1",
   globalArguments: VoiceGlobalArgsSchema,
   resources: {
     profile: {
@@ -108,6 +109,7 @@ export const model = {
       schema: z.object({
         name: z.string(),
         content: z.string(),
+        metadata: ReferenceMetadata.optional(),
       }).passthrough(),
       lifetime: "infinite",
       garbageCollection: 3,
@@ -142,20 +144,12 @@ export const model = {
         },
       ) => {
         const g = context.globalArgs;
-        context.logger.info("Retrieving voice profile for {org}", {
-          org: g.organizationName,
-        });
-        const handle = await context.writeResource("profile", "voice-profile", {
-          organizationName: g.organizationName,
-          voiceIdentity: g.voiceIdentity,
-          tiers: g.tiers,
-          proseRules: g.proseRules,
-          positioningFramework: g.positioningFramework,
-          documentTypes: g.documentTypes,
-          audiences: g.audiences,
-          antiPatterns: g.antiPatterns || [],
-          killList: g.killList || [],
-        });
+        context.logger.info("Retrieving voice profile");
+        const handle = await context.writeResource(
+          "profile",
+          "voice-profile",
+          VoiceGlobalArgsSchema.parse(g),
+        );
         return { dataHandles: [handle] };
       },
     },
@@ -177,9 +171,14 @@ export const model = {
         content: z.string().describe(
           "Markdown content of the reference document",
         ),
+        metadata: ReferenceMetadata.optional(),
       }),
       execute: async (
-        args: { name: string; content: string },
+        args: {
+          name: string;
+          content: string;
+          metadata?: z.infer<typeof ReferenceMetadata>;
+        },
         context: {
           logger: {
             info: (m: string, v?: Record<string, unknown>) => void;
@@ -200,6 +199,7 @@ export const model = {
           {
             name: args.name,
             content: args.content,
+            ...(args.metadata && { metadata: args.metadata }),
           },
         );
         return { dataHandles: [handle] };
