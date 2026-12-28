@@ -55,6 +55,42 @@ At equal priority prefer more specific matches. Missing metadata retains
 legacy behavior with normal priority and unknown authorship. Never infer
 authorship or consent to publish.
 
+## Optional learning
+
+If learning.enabled is absent or false, skip learning and ignore any cached
+guidance. Otherwise run `swamp model method run <instance> guidance --json`
+before drafting. Read `approved-guidance` from that successful run only.
+Use entries matching the mode and any specified tier as preferences. Direct
+instructions and configured rules take precedence. Vocabulary is contextual.
+Never force an expression into a draft. Do not load learning-log for drafting.
+
+For enabled sources, propose only relevant, independently observed preferences
+from the owner's own writing or explicit edits. Never learn from generated
+drafts, quotations, third-party messages, or factual corrections alone.
+Use writing-voice-learn with instance and proposal. Provide a unique short
+name, kind (observation, vocabulary or correction), guidance, mode, source
+(conversation, document or correction), and opaque evidenceId. Add tier when
+appropriate. Vocabulary needs expression. Never include raw conversations,
+identifying facts or sensitive material. Only supply edit.original and
+edit.revision when storeEditPairs is enabled and retention is authorized.
+Inputs and reports may persist even for failed runs.
+
+For maintenance, inspect the latest learning-log privately. Reinforce the
+same preference through decide with its current revision and new evidence
+from an independent example. Reuse the same evidenceId for the same source
+event. Show the owner proposed changes before approval. Only call decide
+with approve or retire on the owner's explicit direction for that revision.
+Refresh guidance after changes. Never treat a vote as permission to learn.
+
+## Blind comparisons
+
+For authorized comparisons, supply independently produced drafts of the same
+brief to writing-voice-compare. Strip identifying labels from draft text.
+Present only the options from ballot-<name> to the reviewer. Keep the key,
+workflow inputs and reports out of view. Record the reviewer's chosen label
+with vote before sharing result-<name>. Never infer a vote. Store only material
+cleared for retention on this host.
+
 ## Draft and review
 
 Follow voiceIdentity, proseRules, applicable positioningFramework, document

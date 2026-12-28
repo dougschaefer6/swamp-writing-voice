@@ -1,0 +1,20 @@
+id: 5169da50-d9f0-48cd-90a4-80e3a4fdc26b
+name: writing-voice-learn
+description: Record an observation for human review.
+inputs:
+  properties:
+    instance: {type: string}
+    proposal: {type: object, additionalProperties: true}
+  required: [instance, proposal]
+jobs:
+  - name: learn
+    steps:
+      - name: propose
+        task:
+          type: model_method
+          modelIdOrName: ${{ inputs.instance }}
+          methodName: propose
+          inputs:
+            proposal: ${{ inputs.proposal }}
+        allowFailure: false
+version: 1
