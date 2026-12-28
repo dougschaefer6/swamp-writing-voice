@@ -67,7 +67,7 @@ Never force an expression into a draft. Do not load learning-log for drafting.
 For enabled sources, propose only relevant, independently observed preferences
 from the owner's own writing or explicit edits. Never learn from generated
 drafts, quotations, third-party messages, or factual corrections alone.
-Use writing-voice-learn with instance and proposal. Provide a unique short
+Use @dougschaefer/writing-voice-learn with instance and proposal. Provide a unique short
 name, kind (observation, vocabulary or correction), guidance, mode, source
 (conversation, document or correction), and opaque evidenceId. Add tier when
 appropriate. Vocabulary needs expression. Never include raw conversations,
@@ -85,7 +85,7 @@ Refresh guidance after changes. Never treat a vote as permission to learn.
 ## Blind comparisons
 
 For authorized comparisons, supply independently produced drafts of the same
-brief to writing-voice-compare. Strip identifying labels from draft text.
+brief to @dougschaefer/writing-voice-compare. Strip identifying labels from draft text.
 Present only the options from ballot-<name> to the reviewer. Keep the key,
 workflow inputs and reports out of view. Record the reviewer's chosen label
 with vote before sharing result-<name>. Never infer a vote. Store only material
@@ -107,8 +107,8 @@ document type and audience in that order. Later values override earlier ones.
 If settings are absent, follow the existing profile. For annotated references
 use only metadata.sampleLines (one-based, inclusive) as prose when provided.
 
-For a requested measured review, check that writing-voice-review is installed
-with `swamp workflow search writing-voice-review --json`. Swamp can retain
+For a requested measured review, check that @dougschaefer/writing-voice-review is installed
+with `swamp workflow search @dougschaefer/writing-voice-review --json`. Swamp can retain
 drafts in run history. For sensitive content or without permission to retain
 the draft, edit in context only. Otherwise pass instance, draft, mode, selected
 reference names without the reference- prefix and applicable context fields

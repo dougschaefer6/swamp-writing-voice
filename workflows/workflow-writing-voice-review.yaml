@@ -1,5 +1,5 @@
 id: 388a4ada-ddbe-4adc-9aaf-0a392ce8a2e8
-name: writing-voice-review
+name: "@dougschaefer/writing-voice-review"
 description: Measure a draft locally against a selected voice and named references.
 inputs:
   properties:

@@ -1,5 +1,5 @@
 id: 5169da50-d9f0-48cd-90a4-80e3a4fdc26b
-name: writing-voice-learn
+name: "@dougschaefer/writing-voice-learn"
 description: Record an observation for human review.
 inputs:
   properties:
