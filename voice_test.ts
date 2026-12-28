@@ -116,6 +116,14 @@ Deno.test("markdown and sentence statistics", () => {
   assert.equal(measure("").medianSentenceWords, 0);
 });
 const editorial = model.globalArguments.parse({
+  killList: ["very special", "adapt (as a verb)", "Either X or Y"],
+  antiPatterns: [{
+    name: "filler",
+    description: "Example",
+    wrong: "this is filler",
+    right: "specifics",
+    explanation: "Example",
+  }],
   ...base,
   editorialEconomy: {
     defaults: { editing: "light" },
@@ -152,14 +160,16 @@ async function review(input: Record<string, unknown>) {
     ...capture,
     globalArgs: editorial,
     readResource: (name: string) =>
-      Promise.resolve({
-        content: "Annotation\nOne sentence.",
-        metadata: {
-          approved: name !== "reference-no",
-          sampleLines: { start: 2, end: 2 },
-          tier: name === "reference-other" ? "other" : "field",
+      Promise.resolve(
+        name === "reference-missing" ? null : {
+          content: "Annotation\nOne sentence.",
+          metadata: {
+            approved: name !== "reference-no",
+            sampleLines: { start: 2, end: 2 },
+            tier: name === "reference-other" ? "other" : "field",
+          },
         },
-      }),
+      ),
   });
   return model.resources.review.schema.parse(
     (result.dataHandles[0] as { data: unknown }).data,
@@ -239,4 +249,109 @@ Deno.test("review returns actionable locations without copying prose", async () 
   assert.equal(result.repetitions?.[0].closestGap, 0);
   assert.equal(result.repetitions?.[0].phrase, undefined);
   assert.ok(result.findings.some((s) => s.includes("recurring wording")));
+});
+
+Deno.test("wraps preserve phrases", () =>
+  assert.equal(
+    repetitions("the green\nroom here. the green room here.").length,
+    1,
+  ));
+Deno.test("overlapping windows report once", () =>
+  assert.equal(
+    repetitions("one two three four five six seven eight nine ten. ".repeat(2))
+      .length,
+    1,
+  ));
+Deno.test("ambiguous ly suffix", () =>
+  assert.deepEqual(repetitions("monthly. supply. ".repeat(3)), []));
+Deno.test("indented fences", () =>
+  assert.equal(measure("hello\n  ```js\n  skip this\n  ```\nworld").words, 2));
+Deno.test("decimal quantity", () =>
+  assert.equal(
+    repetitions("3.25 hours per drop. ".repeat(2), { includePhrases: true })[0]
+      .phrase,
+    "3.25 hours per drop",
+  ));
+
+Deno.test("wrapping and Markdown preserve prose statistics", () => {
+  const line = "These are some words in a sentence.";
+  const wrapped = line.replace("words in", "words\nin");
+  assert.deepEqual(measure(wrapped), measure(line));
+  assert.equal(measure(wrapped + "\n\n" + line).duplicates, 1);
+  assert.equal(
+    measure(
+      "---\ntitle: ignore me\n---\nOk.\n~~~\nskip\n~~~\n````\n```\nskip\n````\n```\nskip",
+    ).words,
+    1,
+  );
+  assert.equal(
+    measure("| A | B |\n|---|---|\n| C | D |\n\nReal https://example.com/docs")
+      .words,
+    1,
+  );
+  assert.deepEqual(
+    repetitions("See https://example.com/docs/guide/install. ".repeat(3)),
+    [],
+  );
+});
+Deno.test("complete run and extra prefix retain correct counts", () => {
+  const run = Array.from({ length: 20 }, (_, i) => "term" + i);
+  const out = repetitions(
+    [run, run, run.slice(0, 8)].map((r) => r.join(" ")).join(".\n\n"),
+  );
+  assert.deepEqual(out.map((r) => [r.wordCount, r.count]), [[8, 3], [20, 2]]);
+});
+Deno.test("reference diagnostics and rhythm", async () => {
+  await assert.rejects(
+    review({ references: ["missing"] }),
+    /Missing reference: missing/,
+  );
+  assert.match(
+    (await review({ references: ["other"] })).findings.join(" "),
+    /No eligible/,
+  );
+  assert.match(
+    (await review({ tier: "field", references: ["yes"] })).findings.join(" "),
+    /sentenceStdDev/,
+  );
+});
+Deno.test("configured wording, openings and series checks respect redaction", async () => {
+  const out = await review({
+    draft:
+      "This is filler. This is very special. This is not just an example, it's a test.",
+    relatedDrafts: ["This is filler again."],
+  });
+  const messages = out.findings.join(" ");
+  for (
+    const word of [
+      "killList",
+      "antiPatterns",
+      "formulaic",
+      "Repeated sentence opener",
+      "across 2 drafts",
+    ]
+  ) assert.ok(messages.includes(word), word);
+  assert.doesNotMatch(messages, /filler|very special/);
+});
+
+Deno.test("review links series findings to primary prose only", async () => {
+  const r = await review({
+    draft: "Start here.\n\nEither adapt or stop.",
+    relatedDrafts: [
+      "Either adapt or stop. Another opening here.",
+      "Another opening here.",
+    ],
+  });
+  assert.equal(r.findings.filter((x) => x.includes("Shared")).length, 1);
+  assert.match(r.findings.join(" "), /paragraph 2, word 1/);
+  for (const n of [2, 3]) {
+    assert.ok(r.findings.includes("Remove killList entry " + n));
+  }
+});
+Deno.test("rules retain prose and adjacent rotations collapse", () => {
+  assert.equal(measure("---\nOne two three four.\n---\nFive six.").words, 6);
+  assert.equal(
+    repetitions("one two three four five six seven ".repeat(3)).length,
+    1,
+  );
 });

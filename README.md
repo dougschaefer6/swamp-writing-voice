@@ -3,7 +3,7 @@
 Store a personal or organizational writing profile in [Swamp](https://swamp.club).
 You choose the voice, tiers, audiences and examples. The model stores versioned
 data. The [companion skill](SKILL.md) explains how an agent should apply it.
-The registry manifest ships the model. Install the skill separately from this
+The registry manifest ships the model and four workflows. Install the skill separately from this
 repository if your agent needs it.
 
 ## Methods
@@ -14,6 +14,7 @@ global arguments, and references and corrections accumulate separately.
 | Method | Description | Arguments |
 |--------|-------------|-----------|
 | `propose` | Record an observation, vocabulary preference or correction | `proposal` |
+| `check-preference` | Check a pending revision before owner review | `name`, `revision` |
 | `decide` | Reinforce, approve or retire | `name`, `revision`, `action`, optional `evidence` |
 | `guidance` | Refresh approved preferences | None |
 | `compare` | Shuffle drafts into a ballot | `name`, `candidates` |
@@ -84,7 +85,7 @@ Older examples have normal priority and unknown authorship. Approval guides
 selection only. It grants no publication rights or access restrictions.
 
 Read `voice-profile` and the latest version of each `reference-*` and
-`anti-pattern-*` artifact with `swamp data get my-voice <name> --json`.
+`anti-pattern-*` artifact with `swamp data query 'model("my-voice") && name == "<name>"' --select content --single --json`.
 Standalone corrections override profile pairs with the same name. Running
 `get` refreshes only the profile. The consumer applies these selection rules.
 
@@ -118,7 +119,7 @@ swamp workflow run @dougschaefer/writing-voice-review --json --input '{
   "intent":"describe", "references":["field-note"],
   "draft":"The violets opened by the shed this morning."
 }'
-swamp data get my-voice editorial-review --json
+swamp data query 'model("my-voice") && name == "editorial-review"' --select content --single --json
 ```
 
 Select comparable samples by name, highest priority first. Every selected
@@ -131,9 +132,19 @@ statistics and settings. By default it omits draft excerpts.
 
 Counts approximate English prose with Unicode word matching and sentence
 segmentation. Blank lines separate paragraphs. Markdown headings and fenced
-backtick code are excluded from word totals. Duplicate detection compares
+code (backticks or tildes), common pipe tables, YAML front matter and URLs are excluded from word totals. Duplicate detection compares
 sentences of four or more words ignoring case and punctuation. Base editing
 decisions on meaning. Small samples and mixed document types can skew medians.
+
+The review checks profile killList entries (trailing parenthetical notes are ignored and uppercase X, Y and Z stand for short spans) and antiPatterns wrong
+examples by index. Agents still review standalone pairs and contextual matches.
+A sentence opener is flagged at three uses and at least 15% of sentences.
+Sentence-length standard deviation is descriptive, like the medians.
+
+For a series, pass additional texts in the optional `relatedDrafts` array.
+The review counts distinct drafts sharing the same first three words of a
+sentence. All other statistics describe the primary draft. Omit standard
+footers before comparing. Workflow inputs can retain all submitted drafts.
 
 ### Repeated wording
 
@@ -155,10 +166,9 @@ editorialEconomy:
     includePhrases: false
 ```
 
-By default a three-word sequence or potential English modifier (at least
-five letters ending in ly) needs three occurrences with one pair inside
+By default a three-word sequence or common English modifier from a short list needs three occurrences with one pair inside
 the paragraph gap. Four-word sequences need two nearby uses or three
-anywhere. Five- and six-word phrases need two uses anywhere. Watchlisted
+anywhere. Phrases of five or more words need two uses anywhere. Consecutive matching windows are combined. Watchlisted
 expressions of any length trigger on two uses. Allowed terms suppress
 overlapping matches. Lists replace inherited lists. Set includePhrases to
 true only if normalized snippets may be stored in the report. The agent
@@ -192,7 +202,7 @@ swamp model method run my-voice decide --json --input '{
   "name":"explain-cost","revision":1,"action":"reinforce",
   "evidence":{"source":"conversation","evidenceId":"event-2"}
 }'
-swamp data get my-voice learning-log --json
+swamp data query 'model("my-voice") && name == "learning-log"' --select content --single --json
 ```
 
 The owner reviews the observation and revision before authorizing approval.
@@ -200,11 +210,12 @@ Only the owner or an agent acting on that instruction should run the next step.
 Authorization is a consumer responsibility. Swamp checks state and revision.
 
 ```bash
-swamp model method run my-voice decide --json --input '{
-  "name":"explain-cost","revision":2,"action":"approve"
+swamp workflow run @dougschaefer/writing-voice-decide --json --input '{
+  "instance":"my-voice","name":"explain-cost","revision":2
 }'
+# Wait for owner approval and successful resume before refreshing guidance.
 swamp model method run my-voice guidance --json
-swamp data get my-voice approved-guidance --json
+swamp data query 'model("my-voice") && name == "approved-guidance"' --select content --single --json
 ```
 
 Refresh guidance before each use. Only currently enabled sources qualify.
@@ -232,7 +243,7 @@ swamp workflow run @dougschaefer/writing-voice-compare --json --input '{
   "candidates":[{"source":"author","text":"The beans are up."},
                 {"source":"model-a","text":"Our beans sprouted today."}]
 }'
-swamp data get my-voice ballot-garden-1 --json
+swamp data query 'model("my-voice") && name == "ballot-garden-1"' --select content --single --json
 ```
 
 Share only the ballot options. Once the reviewer chooses, substitute their
@@ -240,7 +251,7 @@ actual label below. One vote reveals sources in ballot order.
 
 ```bash
 swamp model method run my-voice vote --json --input '{"name":"garden-1","label":"B"}'
-swamp data get my-voice result-garden-1 --json
+swamp data query 'model("my-voice") && name == "result-garden-1"' --select content --single --json
 ```
 
 Blinding is presentational. Anyone who can read the key or workflow history
@@ -251,3 +262,17 @@ and versioned resources can persist indefinitely.
 ## License
 
 MIT. See [LICENSE](LICENSE.txt).
+
+
+## Owner approval
+
+Use the writing-voice-decide workflow for approval. Show the owner the proposal,
+evidence and current revision. Leave the manual gate to the owner.
+
+```sh
+swamp workflow run @dougschaefer/writing-voice-decide --json --input '{"instance":"my-voice","name":"example","revision":1}'
+```
+
+The owner reviews the suspended run, approves or rejects the owner-review step
+and resumes an approved run. A changed revision requires a fresh review.
+Direct model access can bypass this gate. Restrict it separately where needed.

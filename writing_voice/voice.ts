@@ -30,6 +30,7 @@ const Economy = z.object({
 }).strict();
 const ReviewInput = z.object({
   draft: z.string().trim().min(1),
+  relatedDrafts: z.array(z.string().trim().min(1)).default([]),
   mode: z.enum(["conversation", "document"]),
   references: z.array(z.string().min(1)).default([]),
   tier: z.string().optional(),
@@ -38,7 +39,7 @@ const ReviewInput = z.object({
   intent: z.string().optional(),
 });
 const words = (s: string) =>
-  s.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) ?? [];
+  s.match(/\d+(?:\.\d+)+|[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) ?? [];
 function median(values: number[]) {
   const sorted = [...values].sort((a, b) => a - b);
   const i = Math.floor(sorted.length / 2);
@@ -48,13 +49,42 @@ function median(values: number[]) {
     ? sorted[i]
     : (sorted[i - 1] + sorted[i]) / 2;
 }
+function proseText(text: string) {
+  const lines = text.replace(/\r/g, "").replace(
+    /^---[ \t]*\n(?=[\w.-]+:[ \t\n])[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\n|$)/,
+    "",
+  ).split("\n");
+  let fence = "", table = false;
+  return lines.map((line, i) => {
+    const mark = line.trimStart().match(/^(```+|~~~+)/)?.[0];
+    if (fence) {
+      if (mark?.startsWith(fence) && line.trim() === mark) fence = "";
+      return "";
+    }
+    if (mark) {
+      fence = mark;
+      return "";
+    }
+    if (!line.includes("|")) table = false;
+    else if (/^\s*\|?\s*:?-+:?\s*\|[\s:|-]+$/.test(lines[i + 1] ?? "")) {
+      table = true;
+    }
+    if (table) return "";
+    return line.replace(/!\[[^\]]*\]\([^)]+\)/g, "").replace(
+      /\[([^\]]+)\]\([^)]+\)/g,
+      "$1",
+    ).replace(/https?:\/\/\S+/gi, ".").replace(/`[^`]*`/g, ".");
+  }).join("\n");
+}
+function joinWraps(text: string) {
+  return text.replace(/\n(?![ \t]*(?:[-*+] |\d+[.)] ))/g, " ");
+}
 /**
  * Measure English prose rhythm, paragraph lengths and repeated sentences.
  * Excludes Markdown headings and fenced backtick code from word counts.
  */
 export function measure(text: string) {
-  const blocks = text.replace(/\r/g, "").replace(/^```[^]*?^```.*$/gm, "")
-    .split(/\n\s*\n/);
+  const blocks = proseText(text).split(/\n\s*\n/);
   const paragraphs: number[] = [], lengths: number[] = [];
   let headings = 0, bullets = 0, duplicates = 0;
   const seen = new Set<string>();
@@ -68,7 +98,7 @@ export function measure(text: string) {
       if (/^\s*(?:[-*+]|\d+[.)])\s/.test(line)) bullets++;
       return true;
     });
-    const body = lines.join("\n");
+    const body = joinWraps(lines.join("\n"));
     const count = words(body).length;
     if (count) paragraphs.push(count);
     for (const { segment } of segmenter.segment(body)) {
@@ -109,7 +139,17 @@ const Repeat = z.object({
 });
 const normalize = (value: string) =>
   value.normalize("NFC").toLowerCase().replaceAll("’", "'");
-type Hit = { paragraph: number; start: number };
+const modifiers = new Set(
+  "actually basically certainly clearly completely especially essentially extremely fairly finally generally highly likely literally mostly nearly obviously particularly potentially probably quickly really relatively simply slightly specifically typically ultimately usually"
+    .split(" "),
+);
+type Hit = {
+  paragraph: number;
+  start: number;
+  tokens: string[];
+  offset: number;
+  masked: Set<number>;
+};
 /**
  * Find recurring phrases under the selected editorial policy.
  * Positions are one-based. Matched text is omitted unless explicitly requested.
@@ -135,10 +175,7 @@ export function repetitions(text: string, policy: z.infer<typeof Policy> = {}) {
   ]);
   const index = new Map<string, Hit[]>();
   let paragraph = 0;
-  const body = text.replace(/\r/g, "").replace(
-    /^[ \t]*```[^]*?^[ \t]*```.*$/gm,
-    "",
-  );
+  const body = proseText(text);
   for (const block of body.split(/\n\s*\n/)) {
     const prose = block.replace(/^\s*#{1,6}\s.*$/gm, "").replace(
       /`[^`\n]+`/g,
@@ -147,7 +184,11 @@ export function repetitions(text: string, policy: z.infer<typeof Policy> = {}) {
     if (!words(prose).length) continue;
     paragraph++;
     let pos = 0;
-    for (const part of prose.split(/[.!?;:。！？\n•]+/u)) {
+    for (
+      const part of prose.split(
+        /(?<!\d)\.|\.(?!\d)|[!?;:。！？•]+|\n(?=\s*(?:[-*+] |\d+[.)] ))/u,
+      )
+    ) {
       const tokens = tokenize(part);
       // Suppress any window overlapping a complete allowed term.
       const masked = new Set<number>();
@@ -166,8 +207,7 @@ export function repetitions(text: string, policy: z.infer<typeof Policy> = {}) {
           const window = tokens.slice(i, i + size);
           if (masked.size && window.some((_, j) => masked.has(i + j))) continue;
           const phrase = window.join(" ");
-          const modifier = size === 1 && phrase.length >= 5 &&
-            phrase.endsWith("ly");
+          const modifier = size === 1 && modifiers.has(phrase);
           if ((size < 3 || size > 6) && !modifier && !watch.has(phrase)) {
             continue;
           }
@@ -176,7 +216,7 @@ export function repetitions(text: string, policy: z.infer<typeof Policy> = {}) {
           if (prev?.paragraph === paragraph && prev.start + size > pos + i) {
             continue;
           }
-          hits.push({ paragraph, start: pos + i });
+          hits.push({ paragraph, start: pos + i, tokens, offset: i, masked });
           index.set(phrase, hits);
         }
       }
@@ -201,22 +241,79 @@ export function repetitions(text: string, policy: z.infer<typeof Policy> = {}) {
     candidates.push({ phrase, hits, gap, size });
   }
   candidates.sort((a, b) => b.size - a.size);
+  // Join consecutive six-word windows only when every occurrence shifts
+  // by the same offset. Keep a partial third occurrence as a distinct count.
   const selected: typeof candidates = [];
   for (const c of candidates) {
-    if (
-      !watch.has(c.phrase) &&
-      selected.some((other) =>
-        other.size > c.size && other.hits.length === c.hits.length &&
-        c.hits.every((h, i) =>
-          h.paragraph === other.hits[i].paragraph &&
-          h.start >= other.hits[i].start &&
-          h.start + c.size <= other.hits[i].start + other.size
+    if (!watch.has(c.phrase)) {
+      const prior = selected.find((o) =>
+        !watch.has(o.phrase) && o.hits.length === c.hits.length &&
+        o.hits.every((h, i) =>
+          h.paragraph === c.hits[i].paragraph &&
+          h.start <= c.hits[i].start &&
+          c.hits[i].start + c.size <= h.start + o.size
         )
-      )
-    ) continue;
+      );
+      if (prior) continue;
+      if (c.size === 6) {
+        const run = selected.find((o) =>
+          o.size >= 6 && !watch.has(o.phrase) &&
+          o.hits.length === c.hits.length &&
+          o.hits.every((h, i) =>
+            h.paragraph === c.hits[i].paragraph &&
+            h.start + o.size - 5 === c.hits[i].start
+          ) &&
+          o.hits.every((h, i) =>
+            !i || h.paragraph !== o.hits[i - 1].paragraph ||
+            h.start - o.hits[i - 1].start > o.size
+          )
+        );
+        if (run) {
+          run.phrase += " " + c.phrase.split(" ").at(-1);
+          run.size++;
+          continue;
+        }
+      }
+    }
     selected.push(c);
   }
-  return selected.sort((a, b) => a.gap - b.gap || b.hits.length - a.hits.length)
+  // A shorter prefix can have more occurrences than the complete run.
+  for (const c of selected) {
+    if (c.size < 6 || watch.has(c.phrase)) continue;
+    const first = c.hits[0];
+    let extra = 0;
+    while (
+      first.offset > extra && c.hits.every((h, i) => {
+        const j = h.offset - extra - 1;
+        return j >= 0 && !h.masked.has(j) &&
+          h.tokens[j] === first.tokens[first.offset - extra - 1] &&
+          (!i || h.paragraph !== c.hits[i - 1].paragraph ||
+            h.start - c.hits[i - 1].start > c.size + extra);
+      })
+    ) extra++;
+    if (extra) {
+      c.phrase =
+        first.tokens.slice(first.offset - extra, first.offset).join(" ") + " " +
+        c.phrase;
+      c.size += extra;
+      for (const h of c.hits) h.start -= extra;
+    }
+  }
+  return selected.filter((c) =>
+    watch.has(c.phrase) ||
+    !selected.some((o) =>
+      o.size === c.size && o.hits.length > c.hits.length &&
+      (o.phrase + " " + o.phrase).includes(c.phrase) &&
+      c.hits.every((h) =>
+        o.hits.some((a, i) =>
+          a.paragraph === h.paragraph &&
+          a.start < h.start && h.start < a.start + o.size &&
+          o.hits[i + 1]?.paragraph === a.paragraph &&
+          o.hits[i + 1].start === a.start + o.size
+        )
+      )
+    )
+  ).sort((a, b) => a.gap - b.gap || b.hits.length - a.hits.length)
     .map(({ phrase, hits, gap, size }) => ({
       count: hits.length,
       paragraphs: hits.map((h) => h.paragraph),
@@ -431,7 +528,7 @@ const VoiceProfileSchema = z.object({
  */
 export const model = {
   type: "@dougschaefer/writing-voice",
-  version: "2026.12.28.5",
+  version: "2026.12.28.6",
   globalArguments: VoiceGlobalArgsSchema,
   resources: {
     learning: {
@@ -510,6 +607,14 @@ export const model = {
         context: Context,
       ) => {
         const { source, evidenceId, ...item } = Proposal.parse(proposal);
+        // Keep proposal text on a single line in manual review prompts.
+        item.guidance = item.guidance.replace(/[\r\n\u2028\u2029]+/g, " ");
+        if (item.expression) {
+          item.expression = item.expression.replace(
+            /[\r\n\u2028\u2029]+/g,
+            " ",
+          );
+        }
         requireSource(context, source);
         if (
           item.tier &&
@@ -540,6 +645,24 @@ export const model = {
           status: "observed",
         });
         return save(context, entries);
+      },
+    },
+    "check-preference": {
+      description: "Verify that a pending preference revision can be reviewed.",
+      arguments: Decision.pick({ name: true, revision: true }),
+      execute: async (
+        args: { name: string; revision: number },
+        context: Context,
+      ) => {
+        const item = (await ledger(context)).entries.find((e) =>
+          e.name === args.name
+        );
+        if (
+          !item || item.revision !== args.revision ||
+          !["observed", "reinforced"].includes(item.status)
+        ) throw Error("Missing, stale or inactive preference");
+        for (const e of item.evidence) requireSource(context, e.source);
+        return { dataHandles: [] };
       },
     },
     "decide": {
@@ -676,8 +799,65 @@ export const model = {
         const draft = measure(args.draft);
         const samples = [];
         const findings: string[] = [];
+        const clean = normalize(proseText(args.draft)).replace(/\s+/g, " ");
+        const contains = (value: string, annotated = false) => {
+          if (annotated) {
+            value = value.replace(/\s+\([^()]+\)\s*$/, "").replace(
+              /\b[XYZ]\b/g,
+              "\u0000",
+            );
+          }
+          const needle = normalize(value.trim()).replace(/\s+/g, " ");
+          if (!needle) return false;
+          return new RegExp(
+            "(?<![\\p{L}\\p{N}])" +
+              needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll(
+                "\u0000",
+                "[^.!?]{1,80}?",
+              ) +
+              "(?![\\p{L}\\p{N}])",
+            "u",
+          ).test(clean);
+        };
+        g.killList.forEach((phrase, i) => {
+          if (contains(phrase, true)) {
+            findings.push("Remove killList entry " + (i + 1));
+          }
+        });
+        g.antiPatterns.forEach((entry, i) => {
+          if (contains(entry.wrong)) {
+            findings.push("Rewrite antiPatterns entry " + (i + 1));
+          }
+        });
+        if (
+          /\b(?:not (?:just|only)|\w+n't just)\b[^.!?]{1,160}\b(?:it's|but|we)\b/
+            .test(clean)
+        ) {
+          findings.push("Check formulaic contrast");
+        }
+        if (policy.checkRepetition !== false) {
+          const starts = new Map<string, number>();
+          for (
+            const { segment } of new Intl.Segmenter("en", {
+              granularity: "sentence",
+            }).segment(joinWraps(proseText(args.draft)))
+          ) {
+            const opener = words(normalize(segment))[0];
+            if (opener) starts.set(opener, (starts.get(opener) ?? 0) + 1);
+          }
+          for (const [word, n] of starts) {
+            if (n >= 3 && n >= draft.sentences * .15) {
+              findings.push(
+                "Repeated sentence opener" +
+                  (policy.includePhrases ? " " + word : "") + " (" + n +
+                  " uses)",
+              );
+            }
+          }
+        }
         for (const name of new Set(args.references)) {
           const raw = await context.readResource("reference-" + name);
+          if (raw == null) throw Error("Missing reference: " + name);
           const ref = z.object({
             content: z.string(),
             metadata: ReferenceMetadata.optional(),
@@ -714,18 +894,73 @@ export const model = {
         if (draft.duplicates) {
           findings.push("Check repeated sentences for intentional emphasis");
         }
+        if (args.references.length && !samples.length) {
+          findings.push("No eligible reference samples for this review");
+        }
         if (samples.length) {
           for (
             const key of [
               "medianSentenceWords",
               "medianParagraphWords",
+              "sentenceStdDev",
             ] as const
           ) {
             const typical = median(samples.map((s) => s.stats[key]));
-            if (typical && draft[key]) {
+            if (typical !== undefined && draft.sentences) {
               findings.push(
                 key + ": " + draft[key] + " vs sample median " + typical +
                   " (descriptive only)",
+              );
+            }
+          }
+        }
+        if (args.relatedDrafts.length && policy.checkRepetition !== false) {
+          // Count each opening once per document, independent of document length.
+          const openings = new Map<string, number>();
+          const locations = new Map<string, string>();
+          for (
+            const [doc, text] of [args.draft, ...args.relatedDrafts].entries()
+          ) {
+            let paragraph = 0;
+            const seen = new Set<string>();
+            for (const block of proseText(text).split(/\n\s*\n/)) {
+              if (!words(block.replace(/^\s*#{1,6}\s.*$/gm, "")).length) {
+                continue;
+              }
+              paragraph++;
+              let pos = 1;
+              for (
+                const { segment } of new Intl.Segmenter("en", {
+                  granularity: "sentence",
+                }).segment(joinWraps(block.replace(/^\s*#{1,6}\s.*$/gm, "")))
+              ) {
+                const tokens = words(normalize(segment));
+                if (tokens.length >= 3) {
+                  const key = tokens.slice(0, 3).join(" ");
+                  seen.add(key);
+                  if (!doc && !locations.has(key)) {
+                    locations.set(
+                      key,
+                      " at paragraph " + paragraph + ", word " + pos,
+                    );
+                  }
+                }
+                pos += tokens.length;
+              }
+            }
+            for (const start of seen) {
+              if (policy.allowPhrases?.some((p) => normalize(p) === start)) {
+                continue;
+              }
+              openings.set(start, (openings.get(start) ?? 0) + 1);
+            }
+          }
+          for (const [start, n] of openings) {
+            if (n >= 2 && locations.has(start)) {
+              findings.push(
+                "Shared sentence opening" +
+                  (policy.includePhrases ? " " + start : "") + " across " + n +
+                  " drafts" + locations.get(start),
               );
             }
           }

@@ -34,7 +34,7 @@ profile to use if ambiguous. Keep each owner's material separate.
 
 ## Load the profile and guidance
 
-Run `swamp data get <instance> voice-profile --json`. If missing, generate it
+Run `swamp data query 'model("<instance>") && name == "voice-profile"' --select content --single --json`. If missing, generate it
 with `swamp model method run <instance> get --json` and read it again.
 Read the returned content. Use the requested tier or the matching document
 type's defaultTier. Resolve names from the profile's tiers and audiences.
@@ -43,7 +43,7 @@ matches, use general profile guidance or ask if the choice matters.
 
 Run `swamp data list <instance> --json`. For each distinct reference-* and
 anti-pattern-* name, retrieve its latest content with
-`swamp data get <instance> <name> --json`. Include profile antiPatterns and
+`swamp data query 'model("<instance>") && name == "<name>"' --select content --single --json`. Include profile antiPatterns and
 apply standalone pairs in their place on a name collision. Never silently
 skip retrieval errors.
 
@@ -78,8 +78,8 @@ Inputs and reports may persist even for failed runs.
 For maintenance, inspect the latest learning-log privately. Reinforce the
 same preference through decide with its current revision and new evidence
 from an independent example. Reuse the same evidenceId for the same source
-event. Show the owner proposed changes before approval. Only call decide
-with approve or retire on the owner's explicit direction for that revision.
+event. Show the owner proposed changes before approval. Use the owner approval workflow below for approval.
+Retire only on the owner's explicit direction for that revision.
 Refresh guidance after changes. Never treat a vote as permission to learn.
 
 ## Blind comparisons
@@ -97,6 +97,12 @@ Follow voiceIdentity, proseRules, applicable positioningFramework, document
 structure and audience guidance. Use samples for phrasing and rhythm within
 those constraints. Review the draft against the combined anti-patterns and
 killList. Do not store new examples or edits without authorization.
+
+For an authorized series review on a version supporting relatedDrafts,
+supply the other article bodies in that array. Exclude shared footers.
+Check repeated openings, pivots, pacing and conclusions across the series.
+Keep intentional terminology. Compare sentence-length variation as context,
+never as a target. Workflow history can retain all drafts.
 
 ## Editorial pass
 
@@ -153,3 +159,17 @@ Where `reference.json` contains:
 ```json
 {"name": "doc-name", "content": "markdown content with annotations..."}
 ```
+
+
+## Owner approval
+
+Check for @dougschaefer/writing-voice-decide before approval. If unavailable, leave the proposal pending. Show the owner the proposal,
+evidence and current revision. Leave the manual gate to the owner.
+
+```sh
+swamp workflow run @dougschaefer/writing-voice-decide --json --input '{"instance":"my-voice","name":"example","revision":1}'
+```
+
+The owner reviews the suspended run, approves or rejects the owner-review step
+and resumes an approved run. A changed revision requires a fresh review.
+Direct model access can bypass this gate. Restrict it separately where needed.

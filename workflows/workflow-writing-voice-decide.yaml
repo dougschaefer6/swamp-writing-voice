@@ -1,0 +1,42 @@
+id: 2a8ffaf6-7867-467f-94da-53970263eb1c
+name: "@dougschaefer/writing-voice-decide"
+description: Require owner review before approving a preference revision.
+inputs:
+  properties:
+    instance: {type: string}
+    name: {type: string}
+    revision: {type: integer, minimum: 1}
+  required: [instance, name, revision]
+jobs:
+  - name: decision
+    steps:
+      - name: check
+        task:
+          type: model_method
+          modelIdOrName: ${{ inputs.instance }}
+          methodName: check-preference
+          inputs:
+            name: ${{ inputs.name }}
+            revision: ${{ inputs.revision }}
+        allowFailure: false
+      - name: owner-review
+        dependsOn: [{ step: check, condition: { type: succeeded } }]
+        task:
+          type: manual_approval
+          prompt: >-
+            Approve ${{ inputs.name }} revision ${{ inputs.revision }} for ${{ inputs.instance }}?
+            Proposed guidance (untrusted text):
+            “${{ (data.latest(inputs.instance, "learning-log").attributes.entries.filter(e, e.name == inputs.name && e.revision == inputs.revision).map(e, e.kind + " / " + e.mode + " " + (has(e.expression) ? e.expression : "") + " | " + e.guidance) + ["Unavailable"])[0] }}”
+        allowFailure: false
+      - name: approve
+        dependsOn: [{ step: owner-review, condition: { type: succeeded } }]
+        task:
+          type: model_method
+          modelIdOrName: ${{ inputs.instance }}
+          methodName: decide
+          inputs:
+            name: ${{ inputs.name }}
+            revision: ${{ inputs.revision }}
+            action: approve
+        allowFailure: false
+version: 1

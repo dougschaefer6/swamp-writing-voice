@@ -5,6 +5,7 @@ inputs:
   properties:
     instance: {type: string}
     draft: {type: string}
+    relatedDrafts: {type: array, items: {type: string}, default: []}
     mode: {type: string, enum: [conversation, document]}
     references: {type: array, items: {type: string}, default: []}
     tier: {type: string, default: ""}
@@ -21,6 +22,7 @@ jobs:
           modelIdOrName: ${{ inputs.instance }}
           methodName: review
           inputs:
+            relatedDrafts: ${{ inputs.relatedDrafts }}
             draft: ${{ inputs.draft }}
             mode: ${{ inputs.mode }}
             references: ${{ inputs.references }}
