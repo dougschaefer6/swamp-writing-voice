@@ -214,3 +214,11 @@ evidence supports and where it is thin. For readability, identify the
 actual ambiguity or reader effort. For effectiveness, check whether the
 reader gets the promised answer, consequence or next action. Flag any
 tradeoff explicitly. Never average these judgments into a single grade.
+
+Transfer reasoning habits across genres with care. A single formal sample
+can show how the author tests an assumption without establishing how they
+write a public recommendation. Check role coverage and dominant samples.
+Keep useful limitations and follow-up checks. Avoid transplanting email
+formulas into prose. An explicit prohibition takes precedence over evidence
+that an author once used the phrase. Hidden wording protects new review
+reports only. Treat workflow inputs and reference identifiers as private.

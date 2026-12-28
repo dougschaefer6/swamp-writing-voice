@@ -13,7 +13,14 @@ import { z } from "npm:zod@4.3.6";
 
 const Roles = z.array(z.string().trim().max(80));
 const FidelityPolicy = z.object({
-  expressions: z.array(z.string().trim().min(1)).default([]),
+  expressions: z.array(z.string().trim().min(1).regex(/[\p{L}\p{N}]/u)).default(
+    [],
+  ).refine(
+    (values) =>
+      new Set(values.map((v) => words(normalize(v)).join(" "))).size ===
+        values.length,
+    "Duplicate expression",
+  ),
   qualifiers: z.array(z.string().trim().min(1)).default([]),
   connectors: z.array(z.string().trim().min(1)).default([]),
   commands: z.array(z.string().trim().min(1)).default([]),
@@ -67,7 +74,7 @@ function median(values: number[]) {
 function proseText(text: string) {
   const lines = text.replace(/\r/g, "").replace(
     /^---[ \t]*\n(?=[\w.-]+:[ \t\n])[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\n|$)/,
-    "",
+    (match) => match.replace(/[^\n]/g, ""),
   ).split("\n");
   let fence = "", table = false;
   return lines.map((line, i) => {
@@ -583,10 +590,7 @@ function style(text: string, config: z.infer<typeof FidelityPolicy>): Style {
   const openings = terms(config.commands),
     joins = terms(config.connectors),
     fillers = terms(config.qualifiers);
-  for (const block of proseText(text).split(/\n\s*\n/)) {
-    const body = joinWraps(
-      block.replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s.*$/gm, ""),
-    );
+  for (const { body } of authorBlocks(text)) {
     for (const { segment } of segmenter.segment(body)) {
       const tokens = words(normalize(segment));
       if (!tokens.length) continue;
@@ -636,21 +640,47 @@ function style(text: string, config: z.infer<typeof FidelityPolicy>): Style {
 }
 // Use supplied roles only. Guessing purpose from sentence length would
 // reward the very rhythm the review is supposed to evaluate.
+function authorBlocks(text: string) {
+  const result: { body: string; paragraph: number }[] = [];
+  let paragraph = 0;
+  for (const raw of proseText(text).split(/\n\s*\n/)) {
+    const block = raw.replace(/^\s*#{1,6}\s.*$/gm, "");
+    if (!words(block).length) continue;
+    paragraph++;
+    const lines = block.trim().split("\n");
+    if (/^(?:[-*+]|\d+[.)])\s/.test(lines[0])) continue;
+    const body = lines.filter((l) => !/^\s*>/.test(l)).join(" ");
+    if (words(body).length) result.push({ body, paragraph });
+  }
+  return result;
+}
+function excerpt(
+  content: string,
+  span: { start: number; end: number } | undefined,
+  name: string,
+) {
+  if (!span) return content;
+  const lines = proseText(content).split("\n");
+  if (span.start > span.end || span.end > lines.length) {
+    throw Error("Invalid sample line range for " + name);
+  }
+  return lines.slice(span.start - 1, span.end).join("\n");
+}
 function passages(text: string, roles: string[], label: string) {
-  const blocks = proseText(text).split(/\n\s*\n/).map((b) =>
-    b.replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s.*$/gm, "")
-  ).filter((b) => words(b).length);
+  const parsed = authorBlocks(text);
+  const blocks = parsed.map((b) => b.body);
   if (roles.length && blocks.length !== roles.length) {
     throw Error(
       "Paragraph role count mismatch for " + label + " (expected " +
-        blocks.length + ")",
+        blocks.length + ", received " + roles.length + "; counted paragraphs " +
+        parsed.map((b) => b.paragraph).join(", ") + ")",
     );
   }
   const groups = new Map<string, { paragraphs: number[]; text: string[] }>();
   roles.forEach((role, i) => {
     if (!role) return;
     const group = groups.get(role) ?? { paragraphs: [], text: [] };
-    group.paragraphs.push(i + 1);
+    group.paragraphs.push(parsed[i].paragraph);
     group.text.push(blocks[i]);
     groups.set(role, group);
   });
@@ -680,6 +710,7 @@ const Result = z.object({
   fidelity: Fidelity.optional(),
   mode: ReviewInput.shape.mode,
   policy: Policy,
+  hiddenCounts: z.record(z.string(), z.number()).optional(),
   draft: Stats,
   samples: z.array(z.object({ name: z.string(), stats: Stats })),
   findings: z.array(z.string()),
@@ -1282,21 +1313,10 @@ export const model = {
             });
             continue;
           }
-          const span = m?.sampleLines;
-          const lines = ref.content.split(/\r?\n/);
-          if (span && (span.start > span.end || span.end > lines.length)) {
-            throw Error("Invalid sample line range for " + name);
-          }
-          const stats = measure(
-            span
-              ? lines.slice(span.start - 1, span.end).join("\n")
-              : ref.content,
-          );
+          const text = excerpt(ref.content, m?.sampleLines, name);
+          const stats = measure(text);
           if (stats.words) samples.push({ name, stats });
           if (cfg && fidelity) {
-            const text = span
-              ? lines.slice(span.start - 1, span.end).join("\n")
-              : ref.content;
             const provenance = m?.provenance ?? "unknown";
             const metrics = style(text, cfg);
             const eligible = m?.approved === true &&
@@ -1316,7 +1336,11 @@ export const model = {
               metrics: eligible ? metrics : undefined,
             });
             if (!eligible) continue;
-            const parts = passages(text, m?.paragraphRoles ?? [], name);
+            const parts = passages(
+              text,
+              args.paragraphRoles.length ? m?.paragraphRoles ?? [] : [],
+              name,
+            );
             for (const ctx of fidelity.contexts ?? []) {
               const part = parts.groups.get(ctx.role);
               if (part) {
@@ -1332,7 +1356,10 @@ export const model = {
                 expressionCount(parts.blocks, cfg.expressions[exp.index - 1])
               ) exp.sources.push(name);
             }
-            const sample = normalize(proseText(text)).replace(/\s+/g, " ");
+            const sample = normalize(parts.blocks.join(" ")).replace(
+              /\s+/g,
+              " ",
+            );
             g.killList.forEach((term, i) => {
               if (contains(term, true, sample)) {
                 fidelity.observations.push(
@@ -1390,13 +1417,61 @@ export const model = {
         }
         if (fidelity) {
           const { draft: now, previous, observations, sources } = fidelity;
-          for (const ctx of fidelity.contexts ?? []) {
+          const dominance = (label: string, refs: Style[]) => {
+            if (!refs.length) return;
+            for (const metric of ["words", "sentences"] as const) {
+              const weights = refs.map((r) => r[metric]);
+              const share = Math.max(...weights) /
+                weights.reduce((a, b) => a + b, 0);
+              if (share > 0.4) {
+                observations.push(
+                  label + ": one source accounts for " +
+                    (share * 100).toFixed(1) + "% of " + metric +
+                    ". Treat as provisional, not a target.",
+                );
+              }
+            }
+          };
+          for (const [i, ctx] of (fidelity.contexts ?? []).entries()) {
+            if (!policy.includePhrases) ctx.role = "role " + (i + 1);
             if (!ctx.sources.length) {
-              observations.push("No matching reference for role " + ctx.role);
+              observations.push("No matching reference for " + ctx.role);
+            }
+            for (const origin of ["original", "conversation"]) {
+              const refs = ctx.sources.filter((r) => r.provenance === origin)
+                .map((r) => r.metrics);
+              if (!refs.length) continue;
+              const sentences = refs.reduce((n, r) => n + r.sentences, 0);
+              if (refs.length < 2 || sentences < 10) {
+                observations.push(
+                  "Provisional " + ctx.role + " (" + origin + "): " +
+                    refs.length + " document(s), " + sentences +
+                    " sentence(s). Do not transfer register automatically.",
+                );
+              }
+              if (refs.length > 1) {
+                dominance(ctx.role + " (" + origin + ")", refs);
+              }
             }
           }
           for (const exp of fidelity.expressions ?? []) {
             if (exp.sources.length && exp.previousCount && !exp.draftCount) {
+              const term = normalize(cfg!.expressions[exp.index - 1]).replace(
+                /\s+/g,
+                " ",
+              );
+              if (
+                g.killList.some((t) => contains(t, true, term)) ||
+                g.antiPatterns.some((t) => contains(t.wrong, false, term))
+              ) continue;
+              if (
+                expressionCount(
+                  proseText(args.draft).split(/\n/).filter((l) =>
+                    !/^\s*>/.test(l)
+                  ),
+                  term,
+                )
+              ) continue;
               observations.push(
                 "Expression " + exp.index + " disappeared despite support in " +
                   exp.sources.length +
@@ -1424,6 +1499,7 @@ export const model = {
               s.provenance === group && s.metrics ? [s.metrics] : []
             );
             if (!refs.length) continue;
+            dominance(group, refs);
             if (
               refs.length < 2 || refs.reduce((n, r) => n + r.sentences, 0) < 20
             ) {
@@ -1468,11 +1544,39 @@ export const model = {
             }
           }
         }
+        const safePolicy = { ...policy };
+        const hiddenCounts: Record<string, number> = {};
+        if (!policy.includePhrases) {
+          for (const key of ["allowPhrases", "watchPhrases"] as const) {
+            if (policy[key]) hiddenCounts[key] = policy[key].length;
+            delete safePolicy[key];
+          }
+          if (cfg) {
+            for (
+              const key of [
+                "expressions",
+                "qualifiers",
+                "commands",
+                "connectors",
+              ] as const
+            ) hiddenCounts[key] = cfg[key].length;
+            safePolicy.fidelity = {
+              ...cfg,
+              expressions: [],
+              qualifiers: [],
+              commands: [],
+              connectors: [],
+            };
+          }
+        }
         const result = Result.parse({
           fidelity,
           repetitions: repeats,
           mode: args.mode,
-          policy,
+          policy: safePolicy,
+          hiddenCounts: Object.keys(hiddenCounts).length
+            ? hiddenCounts
+            : undefined,
           draft,
           samples,
           findings,
@@ -1550,6 +1654,14 @@ export const model = {
           ) => Promise<unknown>;
         },
       ) => {
+        const selected = excerpt(
+          args.content,
+          args.metadata?.sampleLines,
+          args.name,
+        );
+        if (args.metadata?.paragraphRoles?.length) {
+          passages(selected, args.metadata.paragraphRoles, args.name);
+        }
         context.logger.info("Adding reference document: {name}", {
           name: args.name,
         });

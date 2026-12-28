@@ -567,3 +567,137 @@ Deno.test("generated material cannot establish expression or register evidence",
   assert.deepEqual(r.expressions?.[0].sources, []);
   assert.doesNotMatch(r.observations.join(" "), /disappeared/);
 });
+
+async function auditReview(
+  draft: string,
+  content = "As it happens, yes.",
+  extra: Record<string, unknown> = {},
+  meta: Record<string, unknown> = {},
+  roles: string[] = [],
+) {
+  const m = model.methods.review;
+  const globalArgs = model.globalArguments.parse({
+    ...base,
+    editorialEconomy: {
+      document: {
+        allowPhrases: ["secretallow"],
+        watchPhrases: ["secretwatch"],
+        fidelity: {
+          expressions: ["As it happens"],
+          qualifiers: ["secretqualifier"],
+          connectors: ["secretconnector"],
+          commands: ["secretcommand"],
+        },
+      },
+    },
+    ...extra,
+  });
+  const result = await m.execute(
+    m.arguments.parse({
+      draft,
+      previousDraft: "As it happens, yes.",
+      references: ["sample"],
+      mode: "document",
+      paragraphRoles: roles,
+    }),
+    {
+      ...capture,
+      globalArgs,
+      readResource: () =>
+        Promise.resolve({
+          content,
+          metadata: { provenance: "original", approved: true, ...meta },
+        }),
+    },
+  );
+  return model.resources.review.schema.parse(
+    (result.dataHandles[0] as { data: unknown }).data,
+  );
+}
+Deno.test("hidden policy and role labels stay out of the entire report", async () => {
+  const r = await auditReview("A new line.", undefined, {}, {
+    paragraphRoles: ["privaterole"],
+  }, ["privaterole"]);
+  assert.doesNotMatch(
+    JSON.stringify(r),
+    /as it happens|secret\w+|privaterole/i,
+  );
+  assert.equal(r.hiddenCounts?.expressions, 1);
+  assert.match(
+    r.fidelity!.observations.join(" "),
+    /Provisional role 1.*1 document/,
+  );
+  assert.match(
+    r.fidelity!.observations.join(" "),
+    /one source accounts for 100/,
+  );
+});
+Deno.test("removing prohibited expressions never prompts restoration", async () => {
+  for (
+    const extra of [{ killList: ["As it happens (filler)"] }, {
+      antiPatterns: [{
+        name: "test",
+        description: "test",
+        wrong: "As it happens",
+        right: "",
+        explanation: "test",
+      }],
+    }]
+  ) {
+    const r = await auditReview("New.", undefined, extra);
+    assert.equal(r.fidelity!.expressions![0].previousCount, 1);
+    assert.doesNotMatch(r.fidelity!.observations.join(" "), /disappeared/);
+  }
+});
+Deno.test("wrapped prose survives and quoted replies supply no expression evidence", async () => {
+  const r = await auditReview(
+    "Can I ask\n- as it happens, yes.\n55. more words.",
+    "> As it happens, yes.\n\nOwn words.",
+  );
+  assert.equal(r.fidelity?.draft.words, 10);
+  assert.equal(r.fidelity?.expressions?.[0].draftCount, 1);
+  assert.deepEqual(r.fidelity?.expressions?.[0].sources, []);
+});
+Deno.test("mask complete fences before slicing inside a reference", async () => {
+  const r = await auditReview(
+    "Text.",
+    "Intro\n~~~\nskip\n~~~\nAs it happens, yes.",
+    {},
+    { sampleLines: { start: 3, end: 5 } },
+  );
+  assert.equal(r.fidelity?.sources[0].metrics?.words, 4);
+  assert.equal(r.fidelity?.expressions?.[0].sources.length, 1);
+});
+Deno.test("lists with continuations preserve paragraph numbering and moving a phrase to a list is not deletion", async () => {
+  const r = await auditReview(
+    "- As it happens\n  continuation\n\nActual prose.",
+    undefined,
+    {},
+    {},
+    ["reason"],
+  );
+  assert.deepEqual(r.fidelity?.contexts?.[0].paragraphs, [2]);
+  assert.equal(r.fidelity?.draft.words, 2);
+  assert.doesNotMatch(r.fidelity!.observations.join(" "), /disappeared/);
+});
+Deno.test("invalid paragraph roles fail before a reference is stored", async () => {
+  const m = model.methods["add-reference"];
+  await assert.rejects(
+    m.execute({
+      name: "demo",
+      content: "- item\n  continuation\n\nStory.",
+      metadata: { paragraphRoles: ["a", "b"] },
+    }, capture),
+    /counted paragraphs 2/,
+  );
+});
+Deno.test("duplicate or tokenless expressions fail at configuration", () => {
+  for (const expressions of [["Now", "now"], ["..."]]) {
+    assert.throws(() =>
+      model.globalArguments.parse({
+        ...base,
+        editorialEconomy: { document: { fidelity: { expressions } } },
+      })
+    );
+  }
+});
