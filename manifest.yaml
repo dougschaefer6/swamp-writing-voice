@@ -1,6 +1,6 @@
 manifestVersion: 1
 name: "@dougschaefer/writing-voice"
-version: "2026.12.28.1"
+version: "2026.12.28.2"
 description: "Versioned writing profiles for individuals and organizations with custom tiers, reference metadata and editorial guidance."
 repository: https://github.com/dougschaefer6/swamp-writing-voice
 additionalFiles:
@@ -12,6 +12,8 @@ labels:
   - tone
   - documentation
   - professional-services
+workflows:
+  - workflows/workflow-writing-voice-review.yaml
 models:
   - writing_voice/voice.ts
 

@@ -1,0 +1,32 @@
+id: 388a4ada-ddbe-4adc-9aaf-0a392ce8a2e8
+name: writing-voice-review
+description: Measure a draft locally against a selected voice and named references.
+inputs:
+  properties:
+    instance: {type: string}
+    draft: {type: string}
+    mode: {type: string, enum: [conversation, document]}
+    references: {type: array, items: {type: string}, default: []}
+    tier: {type: string, default: ""}
+    audience: {type: string, default: ""}
+    intent: {type: string, default: ""}
+    documentType: {type: string, default: ""}
+  required: [instance, draft, mode]
+jobs:
+  - name: review
+    steps:
+      - name: measure
+        task:
+          type: model_method
+          modelIdOrName: ${{ inputs.instance }}
+          methodName: review
+          inputs:
+            draft: ${{ inputs.draft }}
+            mode: ${{ inputs.mode }}
+            references: ${{ inputs.references }}
+            tier: ${{ inputs.tier }}
+            audience: ${{ inputs.audience }}
+            intent: ${{ inputs.intent }}
+            documentType: ${{ inputs.documentType }}
+        allowFailure: false
+version: 1

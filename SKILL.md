@@ -62,6 +62,34 @@ structure and audience guidance. Use samples for phrasing and rhythm within
 those constraints. Review the draft against the combined anti-patterns and
 killList. Do not store new examples or edits without authorization.
 
+## Editorial pass
+
+Use conversation mode for replies and document mode for deliverables, even
+when a document appears in chat. Respect the user's requested length. Merge
+editorialEconomy.defaults with the mode, then editorialPolicy from the tier,
+document type and audience in that order. Later values override earlier ones.
+If settings are absent, follow the existing profile. For annotated references
+use only metadata.sampleLines (one-based, inclusive) as prose when provided.
+
+For a requested measured review, check that writing-voice-review is installed
+with `swamp workflow search writing-voice-review --json`. Swamp can retain
+drafts in run history. For sensitive content or without permission to retain
+the draft, edit in context only. Otherwise pass instance, draft, mode, selected
+reference names without the reference- prefix and applicable context fields
+(tier, audience, intent, documentType) as workflow inputs. Read the resulting
+`editorial-review` resource from that run. Treat statistics as context. Avoid
+padding or cutting prose to hit an average.
+
+Apply the editorial pass yourself. Concise answers lead with the answer,
+balanced answers add relevant reasoning, and expansive answers allow detail.
+For light editing remove accidental repetition. Standard editing also trims
+setup, transitions and redundant summaries. Tight editing also combines
+overlapping points and removes optional digressions. Keep the author's
+reasoning, humor, qualifications, obligations and factual detail. Check any
+explicit word budget and flag conflicts with essential content. Use headings
+and lists only where they help navigation and respect avoid preferences.
+Return the revision without a review report unless requested.
+
 ## Updating the Voice
 
 After any change to the model instance's globalArguments, regenerate the data
