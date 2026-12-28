@@ -149,8 +149,7 @@ windows. With at least three drafts the report compares sentence rhythm,
 paragraph length and opening and closing sentence lengths with peer medians.
 Recurring question headlines, heading counts and short endings are prompts
 for editorial review. These checks cannot establish shared meaning or intent.
-Omit standard
-footers before comparing. Workflow inputs can retain all submitted drafts.
+Collection openings and endings exclude list items and standalone Markdown links. Remove boilerplate before comparing whole-document rhythm. A phrase counts once per document regardless of position. Its label reflects the primary draft. Workflow inputs can retain all submitted drafts.
 
 ### Repeated wording
 

@@ -318,7 +318,7 @@ Deno.test("reference diagnostics and rhythm", async () => {
 Deno.test("configured wording, openings and series checks respect redaction", async () => {
   const out = await review({
     draft:
-      "This is filler. This is very special. This is not just an example, it's a test.",
+      "This is filler. This is very special. This is not just an example, it's a test. We tried. We checked. We stopped.",
     relatedDrafts: ["This is filler again."],
   });
   const messages = out.findings.join(" ");
@@ -369,4 +369,32 @@ Deno.test("collection counts documents, describes structure, redacts shared word
   );
   assert.match(r.findings.join(" "), /Question headlines/);
   assert.doesNotMatch(r.findings.join(" "), /small sample/);
+});
+
+Deno.test("collection skips link footers and list sentences", async () => {
+  const draft =
+    "1. Read this. Then go.\n\nWe came home after lunch.\n\n## Links\n\n- [Short link](https://example.org)\n[Other](https://example.org)";
+  const out = await review({ draft, relatedDrafts: [draft, draft] });
+  for (const key of ["first", "last"]) {
+    assert.ok(
+      out.findings.some((f) =>
+        f.startsWith(key + " (primary vs peer median): 5 vs 5 ")
+      ),
+    );
+  }
+});
+Deno.test("one phrase count spans positions and overlapping windows", async () => {
+  const r = await review({
+    draft: "Red green blue gold. See red green blue gold.",
+    relatedDrafts: ["Try red green blue gold.", "Red green blue gold."],
+  });
+  const hits = r.findings.filter((f) => f.startsWith("Shared"));
+  assert.equal(hits.length, 1);
+  assert.match(hits[0], /across 3 drafts/);
+});
+Deno.test("articles do not trigger repeated opener warnings", async () => {
+  const r = await review({
+    draft: "The sun rose. The train arrived. The day ended.",
+  });
+  assert.ok(!r.findings.some((f) => f.includes("Repeated sentence opener")));
 });

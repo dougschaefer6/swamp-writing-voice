@@ -142,3 +142,20 @@ Deno.test("blind labels, distinct candidates and one vote per trial", async () =
   );
   await assert.rejects(f.vote({ name, label: "A" }), /already decided/);
 });
+Deno.test("approval quotes escape both fields without changing vocabulary", async () => {
+  const f = fixture();
+  await f.propose({
+    name: "quoted",
+    kind: "vocabulary",
+    mode: "document",
+    source: "conversation",
+    evidenceId: "test",
+    expression: "“example”",
+    guidance: "Keep ” here.",
+  });
+  const [entry] =
+    model.resources.learning.schema.parse(f.store.get("learning-log")).entries;
+  assert.equal(entry.expression, "“example”");
+  assert.doesNotMatch(entry.promptText!, /[“”]/);
+  assert.match(entry.promptText!, /\\u201d/);
+});

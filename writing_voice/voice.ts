@@ -336,14 +336,16 @@ function collection(texts: string[], policy: z.infer<typeof Policy>) {
     .filter((t) => t.length);
   const widths = new Set([3, ...Array.from(watch, (t) => t.split(" ").length)]);
   const seg = new Intl.Segmenter("en", { granularity: "sentence" });
-  const terms = new Map<
-    string,
-    { kind: string; location: string; count: number }
-  >();
+  type Occurrence = { p: number; pos: number; i: number; tokens: string[] };
+  const terms = new Map<string, Map<number, Occurrence[]>>();
   const structure = texts.map((text, d) => {
-    const seen = new Set<string>();
     let p = 0, first = 0, last = 0;
-    const blocks = proseText(text).split(/\n\s*\n/);
+    // List labels and standalone Markdown links are not article sentences.
+    const article = text.split("\n").filter((line) =>
+      !/^\s*(?:[-*+]|\d+[.)])\s/.test(line) &&
+      !/^\s*\[[^\]]+\]\(.+\)\s*$/.test(line)
+    ).join("\n");
+    const blocks = proseText(article).split(/\n\s*\n/);
     for (const block of blocks) {
       const body = joinWraps(block.replace(/^\s*#{1,6}\s.*$/gm, ""));
       if (!words(body).length) continue;
@@ -369,28 +371,12 @@ function collection(texts: string[], policy: z.infer<typeof Policy>) {
             if (run.some((_, j) => masked.has(i + j))) continue;
             const key = run.join(" ");
             if (width !== 3 && !watch.has(key)) continue;
-            // A mid-sentence window ending in an article omits its noun.
-            if (i > 0 && !watch.has(key) && /^(a|an|the)$/.test(run[2])) {
-              continue;
-            }
-            const kind = watch.has(key)
-              ? "watch phrase"
-              : i === 0
-              ? "sentence opening"
-              : "phrase";
-            const id = kind + "|" + key;
-            if (seen.has(id)) continue;
-            seen.add(id);
-            if (!d) {
-              terms.set(id, {
-                kind,
-                location: " at paragraph " + p + ", word " + (pos + i),
-                count: 1,
-              });
-            } else {
-              const entry = terms.get(id);
-              if (entry) entry.count++;
-            }
+            if (d && !terms.has(key)) continue;
+            const byDoc = terms.get(key) ?? new Map<number, Occurrence[]>();
+            const hits = byDoc.get(d) ?? [];
+            hits.push({ p, pos: pos + i, i, tokens });
+            byDoc.set(d, hits);
+            terms.set(key, byDoc);
           }
         }
         pos += tokens.length;
@@ -403,12 +389,65 @@ function collection(texts: string[], policy: z.infer<typeof Policy>) {
       question: /^#\s+.*\?\s*$/m.test(text),
     };
   });
-  for (const [id, t] of terms) {
-    if (t.count < (t.kind === "phrase" ? 3 : 2)) continue;
+  const merged = new Set<string>();
+  for (const [key, docs] of terms) {
+    if (merged.has(key)) continue;
+    const primary = docs.get(0)!;
+    const opening = primary.find((h) => h.i === 0);
+    const first = opening ?? primary[0];
+    // Prefer the more widely shared continuation to a clipped prefix.
+    if (!watch.has(key) && /^(?:at|in|on|for|to|of|by|the|a|an) /.test(key)) {
+      const next = first.tokens.slice(first.i + 1, first.i + 4).join(" ");
+      const continuation = terms.get(next);
+      if (
+        continuation && continuation.size > docs.size &&
+        continuation.size >= 3 &&
+        Array.from(docs).every(([d, hits]) =>
+          hits.every((h) =>
+            continuation.get(d)?.some((t) =>
+              t.tokens === h.tokens && t.i === h.i + 1
+            )
+          )
+        )
+      ) continue;
+    }
+    const kind = watch.has(key)
+      ? "watch phrase"
+      : opening
+      ? "sentence opening"
+      : "phrase";
+    if (docs.size < (kind === "phrase" ? 3 : 2)) continue;
+    let phrase = key;
+    // Extend only along an actual contiguous match in every participating
+    // document. Keep independently recurring windows and watch terms.
+    if (!watch.has(key)) {
+      for (let end = first.i + 3; end < first.tokens.length; end++) {
+        const next = first.tokens.slice(end - 2, end + 1).join(" ");
+        const peers = terms.get(next);
+        if (
+          !peers || peers.size !== docs.size || watch.has(next) ||
+          merged.has(next) || next === key
+        ) break;
+        const offset = end - first.i - 2;
+        if (
+          !Array.from(docs).every(([d, hits]) => {
+            const adjacent = peers.get(d);
+            return adjacent?.length === hits.length &&
+              hits.every((h, j) =>
+                adjacent[j].tokens === h.tokens &&
+                adjacent[j].i === h.i + offset
+              );
+          })
+        ) break;
+        merged.add(next);
+        phrase += " " + first.tokens[end];
+      }
+      if (!opening && / (a|an|the)$/.test(phrase)) continue;
+    }
     findings.push(
-      "Shared " + t.kind +
-        (policy.includePhrases ? " " + id.slice(id.indexOf("|") + 1) : "") +
-        " across " + t.count + " drafts" + t.location,
+      "Shared " + kind + (policy.includePhrases ? " " + phrase : "") +
+        " across " + docs.size + " drafts at paragraph " + first.p + ", word " +
+        first.pos,
     );
   }
   if (texts.length >= 3) {
@@ -528,7 +567,14 @@ const Proposal = Evidence.extend({
   expression: Text.optional(),
   edit: z.object({ original: Text, revision: Text }).strict().optional(),
 }).strict();
+function approvalText(raw: string) {
+  return raw.replace(/[\r\n\u2028\u2029]+/g, " ").replace(
+    /[“”]/g,
+    (c) => c === "“" ? "\\u201c" : "\\u201d",
+  );
+}
 const Entry = Proposal.omit({ source: true, evidenceId: true }).extend({
+  promptText: z.string().optional(),
   status: z.enum(["observed", "reinforced", "approved", "retired"]),
   evidence: z.array(Evidence),
   revision: z.number().int().positive(),
@@ -758,6 +804,9 @@ export const model = {
         }
         entries.push({
           ...item,
+          promptText: approvalText(
+            [item.expression ?? "", item.guidance].join(" | "),
+          ),
           evidence: [{ source, evidenceId }],
           revision: 1,
           status: "observed",
@@ -780,6 +829,12 @@ export const model = {
           !["observed", "reinforced"].includes(item.status)
         ) throw Error("Missing, stale or inactive preference");
         for (const e of item.evidence) requireSource(context, e.source);
+        const raw = [item.expression ?? "", item.guidance].join(" | ");
+        if ((item.promptText ?? raw) !== approvalText(raw)) {
+          throw Error(
+            "Unsafe or stale prompt text. Retire and re-propose this preference.",
+          );
+        }
         return { dataHandles: [] };
       },
     },
@@ -961,7 +1016,12 @@ export const model = {
             }).segment(joinWraps(proseText(args.draft)))
           ) {
             const opener = words(normalize(segment))[0];
-            if (opener) starts.set(opener, (starts.get(opener) ?? 0) + 1);
+            if (
+              opener &&
+              (!/^(?:the|a|an|this|that|these|those|some|each|every)$/.test(
+                opener,
+              ) || policy.watchPhrases?.some((t) => normalize(t) === opener))
+            ) starts.set(opener, (starts.get(opener) ?? 0) + 1);
           }
           for (const [word, n] of starts) {
             if (n >= 3 && n >= draft.sentences * .15) {

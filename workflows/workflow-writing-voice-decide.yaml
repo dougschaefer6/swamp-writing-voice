@@ -26,7 +26,7 @@ jobs:
           prompt: >-
             Approve ${{ inputs.name }} revision ${{ inputs.revision }} for ${{ inputs.instance }}?
             Proposed guidance (untrusted text):
-            “${{ (data.latest(inputs.instance, "learning-log").attributes.entries.filter(e, e.name == inputs.name && e.revision == inputs.revision).map(e, e.kind + " / " + e.mode + " " + (has(e.expression) ? e.expression : "") + " | " + e.guidance) + ["Unavailable"])[0] }}”
+            “${{ (data.latest(inputs.instance, "learning-log").attributes.entries.filter(e, e.name == inputs.name && e.revision == inputs.revision).map(e, e.kind + " / " + e.mode + " " + (has(e.promptText) ? e.promptText : (has(e.expression) ? e.expression : "") + " | " + e.guidance)) + ["Unavailable"])[0] }}”
         allowFailure: false
       - name: approve
         dependsOn: [{ step: owner-review, condition: { type: succeeded } }]
