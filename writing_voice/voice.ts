@@ -11,13 +11,113 @@ import { z } from "npm:zod@4.3.6";
 // antiPatterns) earn their schemas because they're enumerable and the AI
 // needs to be able to index into them by name.
 
+const Policy = z.object({
+  verbosity: z.enum(["concise", "balanced", "expansive"]).optional(),
+  editing: z.enum(["light", "standard", "tight"]).optional(),
+  maxWords: z.number().int().positive().optional(),
+  headings: z.enum(["avoid", "when-useful"]).optional(),
+  lists: z.enum(["avoid", "when-useful"]).optional(),
+}).strict();
+const Economy = z.object({
+  defaults: Policy.optional(),
+  conversation: Policy.optional(),
+  document: Policy.optional(),
+}).strict();
+const ReviewInput = z.object({
+  draft: z.string().trim().min(1),
+  mode: z.enum(["conversation", "document"]),
+  references: z.array(z.string().min(1)).default([]),
+  tier: z.string().optional(),
+  documentType: z.string().optional(),
+  audience: z.string().optional(),
+  intent: z.string().optional(),
+});
+const words = (s: string) =>
+  s.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) ?? [];
+function median(values: number[]) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const i = Math.floor(sorted.length / 2);
+  return !sorted.length
+    ? 0
+    : sorted.length % 2
+    ? sorted[i]
+    : (sorted[i - 1] + sorted[i]) / 2;
+}
+export function measure(text: string) {
+  const blocks = text.replace(/\r/g, "").replace(/^```[^]*?^```.*$/gm, "")
+    .split(/\n\s*\n/);
+  const paragraphs: number[] = [], lengths: number[] = [];
+  let headings = 0, bullets = 0, duplicates = 0;
+  const seen = new Set<string>();
+  const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
+  for (const block of blocks) {
+    const lines = block.split("\n").filter((line) => {
+      if (/^\s*#{1,6}\s/.test(line)) {
+        headings++;
+        return false;
+      }
+      if (/^\s*(?:[-*+]|\d+[.)])\s/.test(line)) bullets++;
+      return true;
+    });
+    const body = lines.join("\n");
+    const count = words(body).length;
+    if (count) paragraphs.push(count);
+    for (const { segment } of segmenter.segment(body)) {
+      const tokens = words(segment.toLowerCase());
+      if (!tokens.length) continue;
+      lengths.push(tokens.length);
+      const key = tokens.join(" ");
+      if (tokens.length >= 4 && seen.has(key)) duplicates++;
+      seen.add(key);
+    }
+  }
+  const total = paragraphs.reduce((a, b) => a + b, 0);
+  const mean = total / (lengths.length || 1);
+  return {
+    words: total,
+    sentences: lengths.length,
+    paragraphs: paragraphs.length,
+    medianSentenceWords: median(lengths),
+    medianParagraphWords: median(paragraphs),
+    sentenceStdDev: Math.round(
+      Math.sqrt(
+        lengths.reduce((sum, n) => sum + (n - mean) ** 2, 0) /
+          (lengths.length || 1),
+      ) * 10,
+    ) / 10,
+    headings,
+    bullets,
+    duplicates,
+  };
+}
+const Stats = z.object({
+  words: z.number(),
+  sentences: z.number(),
+  paragraphs: z.number(),
+  medianSentenceWords: z.number(),
+  medianParagraphWords: z.number(),
+  sentenceStdDev: z.number(),
+  headings: z.number(),
+  bullets: z.number(),
+  duplicates: z.number(),
+});
+const Result = z.object({
+  mode: ReviewInput.shape.mode,
+  policy: Policy,
+  draft: Stats,
+  samples: z.array(z.object({ name: z.string(), stats: Stats })),
+  findings: z.array(z.string()),
+});
+
 const TierSchema = z.object({
+  editorialPolicy: Policy.optional(),
   name: z.string(),
   description: z.string(),
   register: z.string().optional(),
 }).passthrough();
 
 const AudienceSchema = z.object({
+  editorialPolicy: Policy.optional(),
   name: z.string(),
   readingFor: z.string(),
   depthLevel: z.string(),
@@ -25,6 +125,7 @@ const AudienceSchema = z.object({
 }).passthrough();
 
 const DocumentTypeSchema = z.object({
+  editorialPolicy: Policy.optional(),
   name: z.string(),
   defaultTier: z.string(),
   structure: z.string(),
@@ -43,6 +144,10 @@ const AntiPatternSchema = z.object({
 }).passthrough();
 
 const ReferenceMetadata = z.object({
+  sampleLines: z.object({
+    start: z.number().int().positive(),
+    end: z.number().int().positive(),
+  }).strict().optional(),
   authorship: z.string().optional(),
   sourceType: z.string().optional(),
   tier: z.string().optional(),
@@ -53,6 +158,7 @@ const ReferenceMetadata = z.object({
 }).strict();
 
 const VoiceGlobalArgsSchema = z.object({
+  editorialEconomy: Economy.optional(),
   organizationName: z.string().optional(),
   individualName: z.string().optional(),
   voiceIdentity: z.string(),
@@ -66,6 +172,7 @@ const VoiceGlobalArgsSchema = z.object({
 });
 
 const VoiceProfileSchema = z.object({
+  editorialEconomy: Economy.optional(),
   organizationName: z.string().optional(),
   individualName: z.string().optional(),
   voiceIdentity: z.string(),
@@ -91,9 +198,15 @@ const VoiceProfileSchema = z.object({
  */
 export const model = {
   type: "@dougschaefer/writing-voice",
-  version: "2026.12.28.1",
+  version: "2026.12.28.2",
   globalArguments: VoiceGlobalArgsSchema,
   resources: {
+    review: {
+      description: "Editorial review metrics",
+      schema: Result,
+      lifetime: "infinite",
+      garbageCollection: 3,
+    },
     profile: {
       description: "Voice profile",
       schema: VoiceProfileSchema,
@@ -125,6 +238,108 @@ export const model = {
     },
   },
   methods: {
+    "review": {
+      description:
+        "Measure a draft against selected references and return editorial guidance.",
+      arguments: ReviewInput,
+      execute: async (args: z.infer<typeof ReviewInput>, context: {
+        globalArgs: z.infer<typeof VoiceGlobalArgsSchema>;
+        readResource: (name: string) => Promise<unknown>;
+        writeResource: (
+          s: string,
+          n: string,
+          d: Record<string, unknown>,
+        ) => Promise<unknown>;
+      }) => {
+        const g = context.globalArgs;
+        const doc = g.documentTypes.find((d) => d.name === args.documentType);
+        const tier = args.tier || doc?.defaultTier;
+        if (args.documentType && !doc) throw Error("Unknown document type");
+        if (tier && !g.tiers.some((t) => t.name === tier)) {
+          throw Error("Unknown tier");
+        }
+        if (
+          args.audience && !g.audiences.some((a) => a.name === args.audience)
+        ) throw Error("Unknown audience");
+        const policy = {
+          ...g.editorialEconomy?.defaults,
+          ...g.editorialEconomy?.[args.mode],
+          ...g.tiers.find((t) => t.name === tier)?.editorialPolicy,
+          ...doc?.editorialPolicy,
+          ...g.audiences.find((a) => a.name === args.audience)?.editorialPolicy,
+        };
+        const draft = measure(args.draft);
+        const samples = [];
+        const findings: string[] = [];
+        for (const name of new Set(args.references)) {
+          const raw = await context.readResource("reference-" + name);
+          const ref = z.object({
+            content: z.string(),
+            metadata: ReferenceMetadata.optional(),
+          }).parse(raw);
+          const m = ref.metadata;
+          if (
+            m?.approved === false || (m?.tier && m.tier !== tier) ||
+            (m?.audience && m.audience !== args.audience) ||
+            (m?.intent && m.intent !== args.intent)
+          ) continue;
+          const span = m?.sampleLines;
+          const lines = ref.content.split(/\r?\n/);
+          if (span && (span.start > span.end || span.end > lines.length)) {
+            throw Error("Invalid sample line range for " + name);
+          }
+          const stats = measure(
+            span
+              ? lines.slice(span.start - 1, span.end).join("\n")
+              : ref.content,
+          );
+          if (stats.words) samples.push({ name, stats });
+        }
+        if (policy.maxWords && draft.words > policy.maxWords) {
+          findings.push(
+            "Over word budget by " + (draft.words - policy.maxWords),
+          );
+        }
+        if (policy.headings === "avoid" && draft.headings) {
+          findings.push("Review headings");
+        }
+        if (policy.lists === "avoid" && draft.bullets) {
+          findings.push("Review lists");
+        }
+        if (draft.duplicates) {
+          findings.push("Check repeated sentences for intentional emphasis");
+        }
+        if (samples.length) {
+          for (
+            const key of [
+              "medianSentenceWords",
+              "medianParagraphWords",
+            ] as const
+          ) {
+            const typical = median(samples.map((s) => s.stats[key]));
+            if (typical && draft[key]) {
+              findings.push(
+                key + ": " + draft[key] + " vs sample median " + typical +
+                  " (descriptive only)",
+              );
+            }
+          }
+        }
+        const result = Result.parse({
+          mode: args.mode,
+          policy,
+          draft,
+          samples,
+          findings,
+        });
+        return {
+          dataHandles: [
+            await context.writeResource("review", "editorial-review", result),
+          ],
+        };
+      },
+    },
+
     // Writes the entire voice profile to a versioned resource. Run this after
     // editing globalArguments so the companion skill can pull structured data
     // instead of parsing YAML at runtime.
