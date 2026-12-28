@@ -1,82 +1,82 @@
 {
   "extension": "@dougschaefer/writing-voice",
   "version": "2026.12.28.7",
-  "reviewedAt": "<ISO-8601 timestamp>",
+  "reviewedAt": "2026-12-28T20:27:45.499329Z",
   "dimensions": [
     {
       "id": "credentials-secrets",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "pass",
+      "note": "Local model with no credentials or remote calls"
     },
     {
       "id": "logging-quality",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "pass",
+      "note": "No new logging. Prompt text stays out of approved guidance."
     },
     {
       "id": "error-handling",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "issue",
+      "note": "Absent ledger can still fail with a raw CEL error. Gate fails closed."
     },
     {
       "id": "testing-completeness",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "pass",
+      "note": "31 passing tests including YAML dependencies, quotes, positions, footer and series checks. Isolated rejection retained observed state."
     },
     {
       "id": "idempotency-resilience",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "pass",
+      "note": "Preflight and revision checks protect retries. Direct method authorization remains external."
     },
     {
       "id": "api-contracts",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "na",
+      "note": "No external API"
     },
     {
       "id": "resource-management",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "pass",
+      "note": "Local in-memory comparisons, no pagination or open handles"
     },
     {
       "id": "published-surface-hygiene",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "pass",
+      "note": "No embedded profiles. Phrase text gated by policy. Run inputs may retain related drafts."
     },
     {
       "id": "schema-strictness",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "pass",
+      "note": "Optional promptText written by propose and validated against original fields. Existing result schema covers findings."
     },
     {
       "id": "lifetime-gc",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "pass",
+      "note": "Nine resource types retain bounded versions. No new resource."
     },
     {
       "id": "crud-completeness",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "na",
+      "note": "Local resources, no remote CRUD"
     },
     {
       "id": "preflight-checks",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "pass",
+      "note": "Validated dependency graph. Recomputed display value checked before approval."
     },
     {
       "id": "instance-names",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "pass",
+      "note": "Single versioned ledger and separate guidance. All workflow targets parameterized."
     },
     {
       "id": "data-access",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "pass",
+      "note": "Context resource access and data.latest for ledger, no direct store reads."
     },
     {
       "id": "version-upgrades",
-      "verdict": "pending",
-      "note": ""
+      "verdict": "issue",
+      "note": "Older pending entries with curly double quotes may require retirement and a new name. Release notes describe this."
     }
   ]
 }
