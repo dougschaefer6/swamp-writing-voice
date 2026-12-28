@@ -403,12 +403,14 @@ async function fidelityProbe(
   provenance: string,
   approved: boolean,
   draft = "Try it. Check it. Why? Where?",
+  previousDraft = "Maybe we can walk and talk about this together.",
+  references = ["sample"],
 ) {
   const method = model.methods.review;
   const args = method.arguments.parse({
     draft,
-    previousDraft: "Maybe we can walk and talk about this together.",
-    references: ["sample"],
+    previousDraft,
+    references,
     mode: "document",
   });
   const result = await method.execute(args, {
@@ -428,10 +430,16 @@ async function fidelityProbe(
         },
       },
     }),
-    readResource: () =>
+    readResource: (name: string) =>
       Promise.resolve({
-        content: "Maybe we can walk and talk about this together.",
-        metadata: { provenance, approved },
+        content: name === "reference-long"
+          ? "We went home. ".repeat(60)
+          : "Maybe we can walk and talk about this together.",
+        metadata: {
+          provenance,
+          approved,
+          tier: name === "reference-other" ? "other" : undefined,
+        },
       }),
   });
   return model.resources.review.schema.parse(
@@ -449,17 +457,21 @@ Deno.test("fidelity is opt-in and separates author observations from editing", a
   assert.match(r.fidelity!.observations.join(" "), /qualifiersPer1000 fell/);
   assert.match(r.fidelity!.observations.join(" "), /conflict with killList/);
   assert.doesNotMatch(JSON.stringify(r.fidelity), /walk and talk/);
-  assert.match(r.findings.join(" "), /consecutive questions/);
+  assert.match(r.fidelity!.observations.join(" "), /questionRun/);
+  assert.doesNotMatch(
+    r.findings.join(" "),
+    /questionRun|commandRun|consecutive questions/,
+  );
 });
 Deno.test("approved AI outputs and undeclared provenance cannot establish fidelity", async () => {
   for (const origin of ["assisted", "generated", "unknown"]) {
     const r = await fidelityProbe(origin, true);
-    assert.equal(r.samples.length, 0);
+    assert.equal(r.samples.length, 1);
     assert.equal(r.fidelity?.sources[0].eligible, false);
   }
   assert.equal(
-    (await fidelityProbe("original", false)).fidelity?.sources.length,
-    0,
+    (await fidelityProbe("original", false)).fidelity?.sources[0].reason,
+    "rejected",
   );
   assert.match(
     (await fidelityProbe("conversation", true)).fidelity!.observations.join(
@@ -475,4 +487,30 @@ Deno.test("no preservation warning for unchanged text", async () => {
     "Maybe we can walk and talk about this together.",
   );
   assert.doesNotMatch(r.fidelity!.observations.join(" "), /fell/);
+});
+
+Deno.test("fidelity warns on overshoot and weights larger references", async () => {
+  const r = await fidelityProbe(
+    "original",
+    true,
+    "Maybe maybe now.",
+    "We went home.",
+    ["sample", "long", "other"],
+  );
+  assert.equal(r.samples.length, 2);
+  assert.equal(r.fidelity?.sources[2].reason, "scope");
+  assert.equal(r.fidelity?.sources[2].metrics, undefined);
+  assert.match(
+    r.fidelity!.observations.join(" "),
+    /qualifiersPer1000 rose from 0 to 666.7 .weighted reference median 0/,
+  );
+});
+Deno.test("fidelity reports absent prior draft and keeps editorial samples", async () => {
+  const r = await fidelityProbe("unknown", true, "Why? Where?", "");
+  assert.match(r.fidelity!.observations.join(" "), /Edit comparison skipped/);
+  assert.doesNotMatch(
+    r.fidelity!.observations.join(" "),
+    /questionRun|rose from|fell from/,
+  );
+  assert.equal(r.samples.length, 1);
 });

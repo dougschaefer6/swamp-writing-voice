@@ -517,6 +517,21 @@ const Style = z.object({
   commandRun: z.number(),
 });
 type Style = z.infer<typeof Style>;
+// Median of document-level measurements, weighted by observed exposure.
+// Averaging the two central ranks keeps even splits symmetric.
+function weightedMedian(refs: Style[], key: keyof Style) {
+  const sorted = [...refs].sort((a, b) => a[key] - b[key]);
+  const weight = (r: Style) => key.endsWith("Per1000") ? r.words : r.sentences;
+  const n = sorted.reduce((v, r) => v + weight(r), 0);
+  function at(rank: number) {
+    for (const r of sorted) {
+      rank -= weight(r);
+      if (rank < 0) return r[key];
+    }
+    throw Error("Empty reference distribution");
+  }
+  return (at(Math.floor((n - 1) / 2)) + at(Math.floor(n / 2))) / 2;
+}
 const Fidelity = z.object({
   draft: Style,
   previous: Style.optional(),
@@ -525,6 +540,8 @@ const Fidelity = z.object({
       name: z.string(),
       provenance: z.string(),
       eligible: z.boolean(),
+      reason: z.enum(["rejected", "scope", "unapproved", "provenance", "empty"])
+        .optional(),
       metrics: Style.optional(),
     }),
   ),
@@ -1170,7 +1187,15 @@ export const model = {
             m?.approved === false || (m?.tier && m.tier !== tier) ||
             (m?.audience && m.audience !== args.audience) ||
             (m?.intent && m.intent !== args.intent)
-          ) continue;
+          ) {
+            fidelity?.sources.push({
+              name,
+              provenance: m?.provenance ?? "unknown",
+              eligible: false,
+              reason: m?.approved === false ? "rejected" : "scope",
+            });
+            continue;
+          }
           const span = m?.sampleLines;
           const lines = ref.content.split(/\r?\n/);
           if (span && (span.start > span.end || span.end > lines.length)) {
@@ -1181,6 +1206,7 @@ export const model = {
               ? lines.slice(span.start - 1, span.end).join("\n")
               : ref.content,
           );
+          if (stats.words) samples.push({ name, stats });
           if (cfg && fidelity) {
             const text = span
               ? lines.slice(span.start - 1, span.end).join("\n")
@@ -1194,6 +1220,13 @@ export const model = {
               name,
               provenance,
               eligible,
+              reason: eligible
+                ? undefined
+                : m?.approved !== true
+                ? "unapproved"
+                : provenance !== "original" && provenance !== "conversation"
+                ? "provenance"
+                : "empty",
               metrics: eligible ? metrics : undefined,
             });
             if (!eligible) continue;
@@ -1207,7 +1240,6 @@ export const model = {
               }
             });
           }
-          if (stats.words) samples.push({ name, stats });
         }
         if (policy.maxWords && draft.words > policy.maxWords) {
           findings.push(
@@ -1256,14 +1288,14 @@ export const model = {
         }
         if (fidelity) {
           const { draft: now, previous, observations, sources } = fidelity;
-          if (now.questionRun >= 2) {
-            findings.push(
-              "Check consecutive questions (" + now.questionRun + ")",
+          if (!previous?.words) {
+            observations.push(
+              "No previous draft prose. Edit comparison skipped.",
             );
           }
-          if (now.commandRun >= 2) {
-            findings.push(
-              "Check consecutive command openers (" + now.commandRun + ")",
+          if (!now.words) {
+            observations.push(
+              "No current draft prose. Edit comparison skipped.",
             );
           }
           if (!sources.some((s) => s.eligible)) {
@@ -1284,6 +1316,16 @@ export const model = {
                   " evidence. Treat differences as provisional.",
               );
             }
+            for (const key of ["questionRun", "commandRun"] as const) {
+              const usual = weightedMedian(refs, key);
+              if (now[key] >= 2 && now[key] > usual) {
+                observations.push(
+                  group + " " + key + " " + now[key] +
+                    " exceeds weighted reference median " + usual +
+                    ". Review in context.",
+                );
+              }
+            }
             if (!previous?.words || !now.words) continue;
             for (
               const key of [
@@ -1295,15 +1337,16 @@ export const model = {
                 "qualifiersPer1000",
               ] as const
             ) {
-              const typical = median(refs.map((r) => r[key]));
+              const typical = weightedMedian(refs, key);
               if (
-                typical > 0 && now[key] < previous[key] &&
                 Math.abs(now[key] - typical) > Math.abs(previous[key] - typical)
               ) {
                 observations.push(
-                  group + " " + key + " fell from " + previous[key] + " to " +
-                    now[key] + " (reference median " + typical +
-                    "). Check for lost author style.",
+                  group + " " + key +
+                    (now[key] > previous[key] ? " rose from " : " fell from ") +
+                    previous[key] + " to " +
+                    now[key] + " (weighted reference median " + typical +
+                    "). Check whether this change was intentional.",
                 );
               }
             }

@@ -320,8 +320,20 @@ linking. Command starts and adjacent questions are prompts for human review.
 They cannot establish intent. These English heuristics omit headings and
 list lines. They do not attribute authorship or produce a quality grade.
 
-Preservation notices flag decreases that move farther from each source
-group’s median. A literal kill-list phrase found in an approved human sample
+Editorial sample selection is unchanged when fidelity is enabled. Sources
+excluded from fidelity retain their names and exclusion reasons without
+metrics. Rejected or scope-mismatched samples contribute to neither analysis.
+Without previousDraft the report says that edit comparison was skipped.
+For private work, omit previousDraft and compare the separate measurement
+reports locally when storing both versions in a workflow is inappropriate.
+
+Preservation notices flag movement in either direction away from the
+reference group. These are weighted medians of per-document measurements,
+weighted by sentence count for rhythm and runs, and by word count for
+per-thousand rates. Original and conversation groups remain separate.
+Runs of two or more questions or command openers are noted only when they
+exceed a group’s typical run. One long document can dominate a small group.
+A kill-list phrase found in an approved human sample
 is a possible conflict. The rule stays in force. No changes are learned.
 For a blind comparison, run compare, show only the labeled options to a
 fresh reviewer and retain the key separately until votes have been recorded.

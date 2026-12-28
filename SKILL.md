@@ -186,3 +186,10 @@ the author's intended meaning and deliberate variation in rhythm. Never add
 filler to chase a number. Report tensions with explicit rules for owner review.
 Evaluate clarity separately. Withhold metrics, source labels and the key from
 blind reviewers. Never vote on the owner's behalf.
+
+Check source exclusions before interpreting fidelity. Read warnings in
+both directions, especially unusually frequent qualifiers and long sentences.
+Without a previous draft the report only describes the current draft and
+available evidence. Workflow inputs retain submitted text. For sensitive
+material compare measurements locally without sending either draft through
+a retaining workflow.
