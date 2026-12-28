@@ -4,6 +4,7 @@ description: Measure a draft locally against a selected voice and named referenc
 inputs:
   properties:
     instance: {type: string}
+    previousDraft: {type: string, default: ""}
     draft: {type: string}
     relatedDrafts: {type: array, items: {type: string}, default: []}
     mode: {type: string, enum: [conversation, document]}
@@ -23,6 +24,7 @@ jobs:
           methodName: review
           inputs:
             relatedDrafts: ${{ inputs.relatedDrafts }}
+            previousDraft: ${{ inputs.previousDraft }}
             draft: ${{ inputs.draft }}
             mode: ${{ inputs.mode }}
             references: ${{ inputs.references }}

@@ -173,3 +173,16 @@ swamp workflow run @dougschaefer/writing-voice-decide --json --input '{"instance
 The owner reviews the suspended run, approves or rejects the owner-review step
 and resumes an approved run. A changed revision requires a fresh review.
 Direct model access can bypass this gate. Restrict it separately where needed.
+
+## Author fidelity
+
+When a profile opts into fidelity, use previousDraft for the original edit
+and draft for the proposed text. Select only approved, correctly attributed
+references. Keep conversational evidence separate from authored articles.
+Do not count pasted agent replies, generated controls or approved AI edits
+as original writing. For each finding, consider whether an edit removed
+an aside, a qualification, or a connection between related thoughts. Keep
+the author's intended meaning and deliberate variation in rhythm. Never add
+filler to chase a number. Report tensions with explicit rules for owner review.
+Evaluate clarity separately. Withhold metrics, source labels and the key from
+blind reviewers. Never vote on the owner's behalf.

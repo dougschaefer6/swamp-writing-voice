@@ -11,7 +11,18 @@ import { z } from "npm:zod@4.3.6";
 // antiPatterns) earn their schemas because they're enumerable and the AI
 // needs to be able to index into them by name.
 
+const FidelityPolicy = z.object({
+  qualifiers: z.array(z.string().trim().min(1)).default([]),
+  connectors: z.array(z.string().trim().min(1)).default([]),
+  commands: z.array(z.string().trim().min(1)).default([]),
+  longWords: z.number().int().positive().default(35),
+  shortWords: z.number().int().positive().default(10),
+}).strict().refine(
+  (p) => p.longWords > p.shortWords,
+  "Long threshold must exceed short threshold",
+);
 const Policy = z.object({
+  fidelity: FidelityPolicy.optional(),
   checkRepetition: z.boolean().optional(),
   paragraphGap: z.number().int().nonnegative().optional(),
   watchPhrases: z.array(z.string()).optional(),
@@ -30,6 +41,7 @@ const Economy = z.object({
 }).strict();
 const ReviewInput = z.object({
   draft: z.string().trim().min(1),
+  previousDraft: z.string().optional(),
   relatedDrafts: z.array(z.string().trim().min(1)).default([]),
   mode: z.enum(["conversation", "document"]),
   references: z.array(z.string().min(1)).default([]),
@@ -492,7 +504,102 @@ const Stats = z.object({
   bullets: z.number(),
   duplicates: z.number(),
 });
+const Style = z.object({
+  sentences: z.number(),
+  words: z.number(),
+  shortPercent: z.number(),
+  longPercent: z.number(),
+  medianWords: z.number(),
+  spread: z.number(),
+  connectorsPer1000: z.number(),
+  qualifiersPer1000: z.number(),
+  questionRun: z.number(),
+  commandRun: z.number(),
+});
+type Style = z.infer<typeof Style>;
+const Fidelity = z.object({
+  draft: Style,
+  previous: Style.optional(),
+  sources: z.array(
+    z.object({
+      name: z.string(),
+      provenance: z.string(),
+      eligible: z.boolean(),
+      metrics: Style.optional(),
+    }),
+  ),
+  observations: z.array(z.string()),
+});
+function style(text: string, config: z.infer<typeof FidelityPolicy>): Style {
+  const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
+  const lengths: number[] = [];
+  let questions = 0,
+    commands = 0,
+    questionRun = 0,
+    commandRun = 0,
+    links = 0,
+    qualifiers = 0;
+  const terms = (values: string[]) =>
+    Array.from(
+      new Set(values.map((v) => words(normalize(v)).join(" ")).filter(Boolean)),
+      (v) => v.split(" "),
+    ).sort((a, b) => b.length - a.length);
+  const openings = terms(config.commands),
+    joins = terms(config.connectors),
+    fillers = terms(config.qualifiers);
+  for (const block of proseText(text).split(/\n\s*\n/)) {
+    const body = joinWraps(
+      block.replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s.*$/gm, ""),
+    );
+    for (const { segment } of segmenter.segment(body)) {
+      const tokens = words(normalize(segment));
+      if (!tokens.length) continue;
+      lengths.push(tokens.length);
+      const matches = (parts: string[], i: number) =>
+        parts.every((v, j) => tokens[i + j] === v);
+      const count = (values: string[][], start: number) => {
+        let n = 0;
+        for (let i = start; i < tokens.length; i++) {
+          const hit = values.find((t) => matches(t, i));
+          if (hit) {
+            n++;
+            i += hit.length - 1;
+          }
+        }
+        return n;
+      };
+      links += count(joins, 1);
+      qualifiers += count(fillers, 0);
+      questions = /\?["'”’)]*\s*$/.test(segment) ? questions + 1 : 0;
+      commands = openings.some((t) => matches(t, 0)) ? commands + 1 : 0;
+      questionRun = Math.max(questionRun, questions);
+      commandRun = Math.max(commandRun, commands);
+    }
+  }
+  const sentences = lengths.length,
+    total = lengths.reduce((s, v) => s + v, 0),
+    mean = total / (sentences || 1);
+  const round = (v: number) => Math.round(v * 10) / 10;
+  const pct = (n: number) => round(n * 100 / (sentences || 1));
+  return {
+    sentences,
+    words: total,
+    medianWords: median(lengths),
+    spread: round(
+      Math.sqrt(
+        lengths.reduce((s, v) => s + (v - mean) ** 2, 0) / (sentences || 1),
+      ),
+    ),
+    shortPercent: pct(lengths.filter((n) => n <= config.shortWords).length),
+    longPercent: pct(lengths.filter((n) => n > config.longWords).length),
+    connectorsPer1000: round(links * 1000 / (total || 1)),
+    qualifiersPer1000: round(qualifiers * 1000 / (total || 1)),
+    questionRun,
+    commandRun,
+  };
+}
 const Result = z.object({
+  fidelity: Fidelity.optional(),
   mode: ReviewInput.shape.mode,
   policy: Policy,
   draft: Stats,
@@ -541,6 +648,13 @@ const ReferenceMetadata = z.object({
     end: z.number().int().positive(),
   }).strict().optional(),
   authorship: z.string().optional(),
+  provenance: z.enum([
+    "original",
+    "conversation",
+    "assisted",
+    "generated",
+    "unknown",
+  ]).optional(),
   sourceType: z.string().optional(),
   tier: z.string().optional(),
   audience: z.string().optional(),
@@ -692,7 +806,7 @@ const VoiceProfileSchema = z.object({
  */
 export const model = {
   type: "@dougschaefer/writing-voice",
-  version: "2026.12.28.7",
+  version: "2026.12.28.8",
   globalArguments: VoiceGlobalArgsSchema,
   resources: {
     learning: {
@@ -971,9 +1085,20 @@ export const model = {
         };
         const draft = measure(args.draft);
         const samples = [];
+        const cfg = policy.fidelity;
+        const fidelity: z.infer<typeof Fidelity> | undefined = cfg
+          ? {
+            draft: style(args.draft, cfg),
+            previous: args.previousDraft?.trim()
+              ? style(args.previousDraft, cfg)
+              : undefined,
+            sources: [],
+            observations: [],
+          }
+          : undefined;
         const findings: string[] = [];
         const clean = normalize(proseText(args.draft)).replace(/\s+/g, " ");
-        const contains = (value: string, annotated = false) => {
+        const contains = (value: string, annotated = false, target = clean) => {
           if (annotated) {
             value = value.replace(/\s+\([^()]+\)\s*$/, "").replace(
               /\b[XYZ]\b/g,
@@ -990,7 +1115,7 @@ export const model = {
               ) +
               "(?![\\p{L}\\p{N}])",
             "u",
-          ).test(clean);
+          ).test(target);
         };
         g.killList.forEach((phrase, i) => {
           if (contains(phrase, true)) {
@@ -1056,6 +1181,32 @@ export const model = {
               ? lines.slice(span.start - 1, span.end).join("\n")
               : ref.content,
           );
+          if (cfg && fidelity) {
+            const text = span
+              ? lines.slice(span.start - 1, span.end).join("\n")
+              : ref.content;
+            const provenance = m?.provenance ?? "unknown";
+            const metrics = style(text, cfg);
+            const eligible = m?.approved === true &&
+              (provenance === "original" || provenance === "conversation") &&
+              metrics.words > 0;
+            fidelity.sources.push({
+              name,
+              provenance,
+              eligible,
+              metrics: eligible ? metrics : undefined,
+            });
+            if (!eligible) continue;
+            const sample = normalize(proseText(text)).replace(/\s+/g, " ");
+            g.killList.forEach((term, i) => {
+              if (contains(term, true, sample)) {
+                fidelity.observations.push(
+                  "Possible conflict with killList entry " + (i + 1) + " in " +
+                    name + ". Keep the rule pending owner review.",
+                );
+              }
+            });
+          }
           if (stats.words) samples.push({ name, stats });
         }
         if (policy.maxWords && draft.words > policy.maxWords) {
@@ -1103,7 +1254,63 @@ export const model = {
             "Review recurring wording at the indicated paragraphs for deliberate emphasis or necessary terminology.",
           );
         }
+        if (fidelity) {
+          const { draft: now, previous, observations, sources } = fidelity;
+          if (now.questionRun >= 2) {
+            findings.push(
+              "Check consecutive questions (" + now.questionRun + ")",
+            );
+          }
+          if (now.commandRun >= 2) {
+            findings.push(
+              "Check consecutive command openers (" + now.commandRun + ")",
+            );
+          }
+          if (!sources.some((s) => s.eligible)) {
+            observations.push(
+              "No approved human baseline. Do not infer authorship.",
+            );
+          }
+          for (const group of ["original", "conversation"]) {
+            const refs = sources.flatMap((s) =>
+              s.provenance === group && s.metrics ? [s.metrics] : []
+            );
+            if (!refs.length) continue;
+            if (
+              refs.length < 2 || refs.reduce((n, r) => n + r.sentences, 0) < 20
+            ) {
+              observations.push(
+                "Limited " + group +
+                  " evidence. Treat differences as provisional.",
+              );
+            }
+            if (!previous?.words || !now.words) continue;
+            for (
+              const key of [
+                "medianWords",
+                "shortPercent",
+                "longPercent",
+                "spread",
+                "connectorsPer1000",
+                "qualifiersPer1000",
+              ] as const
+            ) {
+              const typical = median(refs.map((r) => r[key]));
+              if (
+                typical > 0 && now[key] < previous[key] &&
+                Math.abs(now[key] - typical) > Math.abs(previous[key] - typical)
+              ) {
+                observations.push(
+                  group + " " + key + " fell from " + previous[key] + " to " +
+                    now[key] + " (reference median " + typical +
+                    "). Check for lost author style.",
+                );
+              }
+            }
+          }
+        }
         const result = Result.parse({
+          fidelity,
           repetitions: repeats,
           mode: args.mode,
           policy,

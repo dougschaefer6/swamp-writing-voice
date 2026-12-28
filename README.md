@@ -281,3 +281,47 @@ swamp workflow run @dougschaefer/writing-voice-decide --json --input '{"instance
 The owner reviews the suspended run, approves or rejects the owner-review step
 and resumes an approved run. A changed revision requires a fresh review.
 Direct model access can bypass this gate. Restrict it separately where needed.
+
+## Comparing an edit with author samples
+
+Enable this optional review by setting a complete `fidelity` object in an
+editorial policy. The most specific object replaces broader settings.
+Omit it to keep the existing review. Example for an English nature journal
+
+```yaml
+editorialEconomy:
+  document:
+    fidelity:
+      qualifiers: ["perhaps", "I imagine"]
+      connectors: ["although", "as well as"]
+      commands: ["look", "follow"]
+      shortWords: 10
+      longWords: 35
+```
+
+Pass `previousDraft` alongside `draft` to the review workflow. Both versions
+can be retained in workflow history. Use only material approved for that
+workspace. The report stores measurements and reference names, not raw
+versions. The existing includePhrases setting still controls repetition
+snippets. The policy itself is included in the report.
+
+Set reference metadata.provenance to original, conversation, assisted,
+generated or unknown. In fidelity mode only explicitly approved original
+and conversation references surviving scope and line filters contribute
+to the baseline. Label pasted agent messages as generated. Approval of an
+AI draft does not make it original. Missing provenance is unknown. Existing
+authorship and sourceType fields are descriptive and never imply consent.
+
+Read editorial findings and fidelity observations separately. Measures
+include the percentage at or below shortWords and above longWords, median
+and population standard deviation in words, and configured phrase counts
+per thousand words. Connector matches inside sentences approximate clause
+linking. Command starts and adjacent questions are prompts for human review.
+They cannot establish intent. These English heuristics omit headings and
+list lines. They do not attribute authorship or produce a quality grade.
+
+Preservation notices flag decreases that move farther from each source
+group’s median. A literal kill-list phrase found in an approved human sample
+is a possible conflict. The rule stays in force. No changes are learned.
+For a blind comparison, run compare, show only the labeled options to a
+fresh reviewer and retain the key separately until votes have been recorded.

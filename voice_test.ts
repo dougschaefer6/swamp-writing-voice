@@ -398,3 +398,81 @@ Deno.test("articles do not trigger repeated opener warnings", async () => {
   });
   assert.ok(!r.findings.some((f) => f.includes("Repeated sentence opener")));
 });
+
+async function fidelityProbe(
+  provenance: string,
+  approved: boolean,
+  draft = "Try it. Check it. Why? Where?",
+) {
+  const method = model.methods.review;
+  const args = method.arguments.parse({
+    draft,
+    previousDraft: "Maybe we can walk and talk about this together.",
+    references: ["sample"],
+    mode: "document",
+  });
+  const result = await method.execute(args, {
+    ...capture,
+    globalArgs: model.globalArguments.parse({
+      ...base,
+      killList: ["maybe"],
+      editorialEconomy: {
+        document: {
+          fidelity: {
+            qualifiers: ["maybe"],
+            connectors: ["and"],
+            commands: ["try", "check"],
+            longWords: 7,
+            shortWords: 3,
+          },
+        },
+      },
+    }),
+    readResource: () =>
+      Promise.resolve({
+        content: "Maybe we can walk and talk about this together.",
+        metadata: { provenance, approved },
+      }),
+  });
+  return model.resources.review.schema.parse(
+    (result.dataHandles[0] as { data: unknown }).data,
+  );
+}
+Deno.test("fidelity is opt-in and separates author observations from editing", async () => {
+  assert.equal((await review({})).fidelity, undefined);
+  const r = await fidelityProbe("original", true);
+  assert.equal(r.fidelity?.draft.questionRun, 2);
+  assert.equal(r.fidelity?.draft.commandRun, 2);
+  assert.equal(r.fidelity?.previous?.longPercent, 100);
+  assert.equal(r.fidelity?.draft.shortPercent, 100);
+  assert.equal(r.fidelity?.previous?.connectorsPer1000, 111.1);
+  assert.match(r.fidelity!.observations.join(" "), /qualifiersPer1000 fell/);
+  assert.match(r.fidelity!.observations.join(" "), /conflict with killList/);
+  assert.doesNotMatch(JSON.stringify(r.fidelity), /walk and talk/);
+  assert.match(r.findings.join(" "), /consecutive questions/);
+});
+Deno.test("approved AI outputs and undeclared provenance cannot establish fidelity", async () => {
+  for (const origin of ["assisted", "generated", "unknown"]) {
+    const r = await fidelityProbe(origin, true);
+    assert.equal(r.samples.length, 0);
+    assert.equal(r.fidelity?.sources[0].eligible, false);
+  }
+  assert.equal(
+    (await fidelityProbe("original", false)).fidelity?.sources.length,
+    0,
+  );
+  assert.match(
+    (await fidelityProbe("conversation", true)).fidelity!.observations.join(
+      " ",
+    ),
+    /Limited conversation/,
+  );
+});
+Deno.test("no preservation warning for unchanged text", async () => {
+  const r = await fidelityProbe(
+    "original",
+    true,
+    "Maybe we can walk and talk about this together.",
+  );
+  assert.doesNotMatch(r.fidelity!.observations.join(" "), /fell/);
+});
