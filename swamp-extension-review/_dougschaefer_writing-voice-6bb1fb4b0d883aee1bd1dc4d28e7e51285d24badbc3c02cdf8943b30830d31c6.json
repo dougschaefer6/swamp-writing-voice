@@ -1,0 +1,82 @@
+{
+  "extension": "@dougschaefer/writing-voice",
+  "version": "2026.12.28.8",
+  "reviewedAt": "2026-12-29T15:15:49.517771Z",
+  "dimensions": [
+    {
+      "id": "credentials-secrets",
+      "verdict": "pass",
+      "note": "Local analysis without credential inputs or remote requests"
+    },
+    {
+      "id": "logging-quality",
+      "verdict": "issue",
+      "note": "Method logs omit prose but resource names remain visible. Workflow history retains input drafts and evaluated settings."
+    },
+    {
+      "id": "error-handling",
+      "verdict": "issue",
+      "note": "Invalid roles and spans fail before writes. Missing ledger may surface a CEL error, failing closed."
+    },
+    {
+      "id": "testing-completeness",
+      "verdict": "pass",
+      "note": "48 tests including role evidence, hidden policy, conflict removal, source eligibility and gate dependencies. Four workflows validated."
+    },
+    {
+      "id": "idempotency-resilience",
+      "verdict": "pass",
+      "note": "Review writes only a versioned report. Learning requires separate methods with revision guards."
+    },
+    {
+      "id": "api-contracts",
+      "verdict": "na",
+      "note": "No remote API"
+    },
+    {
+      "id": "resource-management",
+      "verdict": "pass",
+      "note": "In-memory segmentation and grouping, no external handles or paginated results"
+    },
+    {
+      "id": "published-surface-hygiene",
+      "verdict": "pass",
+      "note": "Synthetic tests and owner-neutral schema. Hidden review output redacts word lists and role labels."
+    },
+    {
+      "id": "schema-strictness",
+      "verdict": "pass",
+      "note": "Zod validates report shapes, optional metadata and expression constraints. Reviewed reference and report writes."
+    },
+    {
+      "id": "lifetime-gc",
+      "verdict": "pass",
+      "note": "Existing durable resources retain bounded versions. Workflow input retention documented separately."
+    },
+    {
+      "id": "crud-completeness",
+      "verdict": "na",
+      "note": "No remote CRUD"
+    },
+    {
+      "id": "preflight-checks",
+      "verdict": "pass",
+      "note": "Scope and provenance checks precede evidence collection. Approval preflight unchanged."
+    },
+    {
+      "id": "instance-names",
+      "verdict": "pass",
+      "note": "Scoped reference resources and separate ledger, ballot and report names"
+    },
+    {
+      "id": "data-access",
+      "verdict": "pass",
+      "note": "Uses context resource reads and writes. No direct store access."
+    },
+    {
+      "id": "version-upgrades",
+      "verdict": "issue",
+      "note": "Migration documented. Hidden policy consumers must switch to hiddenCounts or authorized profile access."
+    }
+  ]
+}
