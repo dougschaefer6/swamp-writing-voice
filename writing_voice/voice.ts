@@ -117,7 +117,9 @@ export function measure(text: string) {
         headings++;
         return false;
       }
-      if (/^\s*(?:[-*+]|\d+[.)])\s/.test(line)) bullets++;
+      if (/^\s*([-*+]|\d+[.)])\s/.exec(line)?.[1].replace(/\d+/, "#")) {
+        bullets++;
+      }
       return true;
     });
     const body = joinWraps(lines.join("\n"));
@@ -364,7 +366,7 @@ function collection(texts: string[], policy: z.infer<typeof Policy>) {
     let p = 0, first = 0, last = 0;
     // List labels and standalone Markdown links are not article sentences.
     const article = text.split("\n").filter((line) =>
-      !/^\s*(?:[-*+]|\d+[.)])\s/.test(line) &&
+      !/^\s*([-*+]|\d+[.)])\s/.exec(line)?.[1].replace(/\d+/, "#") &&
       !/^\s*\[[^\]]+\]\(.+\)\s*$/.test(line)
     ).join("\n");
     const blocks = proseText(article).split(/\n\s*\n/);
@@ -648,7 +650,14 @@ function authorBlocks(text: string) {
     if (!words(block).length) continue;
     paragraph++;
     const lines = block.trim().split("\n");
-    if (/^(?:[-*+]|\d+[.)])\s/.test(lines[0])) continue;
+    const marker = (line: string) =>
+      /^\s*([-*+]|\d+[.)])\s/.exec(line)?.[1].replace(/\d+/, "#");
+    const start = lines.findIndex((line, i) =>
+      marker(line) &&
+      (i === 0 || /:\s*$/.test(lines[i - 1]) ||
+        marker(line) === marker(lines[i + 1] ?? ""))
+    );
+    if (start >= 0) lines.splice(start);
     const body = lines.filter((l) => !/^\s*>/.test(l)).join(" ");
     if (words(body).length) result.push({ body, paragraph });
   }
@@ -1232,7 +1241,7 @@ export const model = {
         }
         const findings: string[] = [];
         const clean = normalize(proseText(args.draft)).replace(/\s+/g, " ");
-        const contains = (value: string, annotated = false, target = clean) => {
+        const pattern = (value: string, annotated = false) => {
           if (annotated) {
             value = value.replace(/\s+\([^()]+\)\s*$/, "").replace(
               /\b[XYZ]\b/g,
@@ -1240,7 +1249,7 @@ export const model = {
             );
           }
           const needle = normalize(value.trim()).replace(/\s+/g, " ");
-          if (!needle) return false;
+          if (!needle) return undefined;
           return new RegExp(
             "(?<![\\p{L}\\p{N}])" +
               needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll(
@@ -1249,8 +1258,27 @@ export const model = {
               ) +
               "(?![\\p{L}\\p{N}])",
             "u",
-          ).test(target);
+          );
         };
+        const contains = (value: string, annotated = false, target = clean) =>
+          pattern(value, annotated)?.test(target) ?? false;
+        const excluded = [
+          ...g.killList.map((t) => pattern(t, true)),
+          ...g.antiPatterns.map((t) => pattern(t.wrong)),
+        ];
+        const permittedPrevious = authorBlocks(args.previousDraft ?? "").map(
+          ({ body }) => {
+            const raw = normalize(body).replace(/\s+/g, " ");
+            const chars = raw.split("");
+            for (const rule of excluded) {
+              if (!rule) continue;
+              for (const hit of raw.matchAll(new RegExp(rule.source, "gu"))) {
+                chars.fill(".", hit.index, hit.index + hit[0].length);
+              }
+            }
+            return chars.join("");
+          },
+        );
         g.killList.forEach((phrase, i) => {
           if (contains(phrase, true)) {
             findings.push("Remove killList entry " + (i + 1));
@@ -1418,12 +1446,14 @@ export const model = {
         if (fidelity) {
           const { draft: now, previous, observations, sources } = fidelity;
           const dominance = (label: string, refs: Style[]) => {
-            if (!refs.length) return;
+            if (refs.length < 3) return false;
+            let dominated = false;
             for (const metric of ["words", "sentences"] as const) {
               const weights = refs.map((r) => r[metric]);
               const share = Math.max(...weights) /
                 weights.reduce((a, b) => a + b, 0);
               if (share > 0.4) {
+                dominated = true;
                 observations.push(
                   label + ": one source accounts for " +
                     (share * 100).toFixed(1) + "% of " + metric +
@@ -1431,6 +1461,7 @@ export const model = {
                 );
               }
             }
+            return dominated;
           };
           for (const [i, ctx] of (fidelity.contexts ?? []).entries()) {
             if (!policy.includePhrases) ctx.role = "role " + (i + 1);
@@ -1461,6 +1492,7 @@ export const model = {
                 " ",
               );
               if (
+                !expressionCount(permittedPrevious, term) ||
                 g.killList.some((t) => contains(t, true, term)) ||
                 g.antiPatterns.some((t) => contains(t.wrong, false, term))
               ) continue;
@@ -1499,7 +1531,7 @@ export const model = {
               s.provenance === group && s.metrics ? [s.metrics] : []
             );
             if (!refs.length) continue;
-            dominance(group, refs);
+            const dominated = dominance(group, refs);
             if (
               refs.length < 2 || refs.reduce((n, r) => n + r.sentences, 0) < 20
             ) {
@@ -1538,6 +1570,7 @@ export const model = {
                     (now[key] > previous[key] ? " rose from " : " fell from ") +
                     previous[key] + " to " +
                     now[key] + " (weighted reference median " + typical +
+                    (dominated ? ", provisional" : "") +
                     "). Check whether this change was intentional.",
                 );
               }

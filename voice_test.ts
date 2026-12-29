@@ -574,6 +574,7 @@ async function auditReview(
   extra: Record<string, unknown> = {},
   meta: Record<string, unknown> = {},
   roles: string[] = [],
+  previousDraft = "As it happens, yes.",
 ) {
   const m = model.methods.review;
   const globalArgs = model.globalArguments.parse({
@@ -595,7 +596,7 @@ async function auditReview(
   const result = await m.execute(
     m.arguments.parse({
       draft,
-      previousDraft: "As it happens, yes.",
+      previousDraft,
       references: ["sample"],
       mode: "document",
       paragraphRoles: roles,
@@ -627,7 +628,7 @@ Deno.test("hidden policy and role labels stay out of the entire report", async (
     r.fidelity!.observations.join(" "),
     /Provisional role 1.*1 document/,
   );
-  assert.match(
+  assert.doesNotMatch(
     r.fidelity!.observations.join(" "),
     /one source accounts for 100/,
   );
@@ -700,4 +701,55 @@ Deno.test("duplicate or tokenless expressions fail at configuration", () => {
       })
     );
   }
+});
+Deno.test("attached lists exclude item text but preserve the introduction", async () => {
+  for (
+    const text of [
+      "The plan:\n- as it happens",
+      "The plan\n1. as it happens\n2. another entry",
+    ]
+  ) {
+    const r = await auditReview(text, text);
+    assert.equal(r.fidelity?.draft.words, 2);
+    assert.deepEqual(r.fidelity?.expressions?.[0].sources, []);
+  }
+});
+Deno.test("longer prohibitions suppress only fully covered removals", async () => {
+  for (
+    const extra of [{ killList: ["As it happens, yes"] }, {
+      antiPatterns: [{
+        name: "test",
+        wrong: "As it happens, yes.",
+        right: "Yes.",
+        description: "example",
+        explanation: "plain",
+      }],
+    }]
+  ) {
+    const r = await auditReview("New.", undefined, extra);
+    assert.doesNotMatch(r.fidelity!.observations.join(" "), /disappeared/);
+    const mixed = await auditReview(
+      "New.",
+      undefined,
+      extra,
+      {},
+      [],
+      "As it happens, yes. As it happens, no.",
+    );
+    assert.match(mixed.fidelity!.observations.join(" "), /disappeared/);
+  }
+});
+Deno.test("dominant source marks drift provisional only for groups of three or more", async () => {
+  const r = await fidelityProbe(
+    "original",
+    true,
+    "Maybe maybe now.",
+    "We went home.",
+    ["sample", "long", "third"],
+  );
+  assert.match(r.fidelity!.observations.join(" "), /one source accounts/);
+  assert.match(
+    r.fidelity!.observations.join(" "),
+    /weighted reference median 0, provisional/,
+  );
 });

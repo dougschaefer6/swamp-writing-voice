@@ -350,13 +350,13 @@ array must align exactly. The review reports draft measurements and eligible
 source measurements by matching role, without guessing the register from
 sentence length. Use neutral labels. When includePhrases is enabled, the report retains them.
 An individual role is provisional below two documents or ten sentences.
-A source share above 40% by words or sentences also warrants caution.
+In groups of three or more, a source share above 40% by words or sentences flags dominance. Drift comparisons then carry a provisional label.
 Weighted medians describe the chosen samples. They are never targets.
 
 The reference importer validates label counts before writing. Paragraph
 positions include omitted list blocks, matching the repetition report.
 List markers at the beginning of a block exclude that block including its
-continuations. A marker on a wrapped prose line stays in the sentence.
+continuations. After prose, a colon or consecutive lines with the same marker style start a list. An isolated marker stays in the sentence.
 Lines prefixed with > are excluded from fidelity. Fences are masked before
 selecting line ranges. Remove unmarked quoted correspondence manually.
 
@@ -368,10 +368,17 @@ the existing allowPhrases setting. Neither setting overrides an explicit
 killList entry or a factual correction. Keep private vocabulary in the
 instance. A decline to zero in authored prose prompts review unless the
 wording remains in a list or violates a configured kill-list or anti-pattern
-rule. Lower nonzero counts do not trigger removal alerts. Hyphens and
+rule. If every use fell within a longer forbidden match, the removal is also suppressed. Lower nonzero counts do not trigger removal alerts. Hyphens and
 possessives are significant. Duplicate normalized and tokenless expressions
 are invalid.
 
 Assess authenticity, readability and effectiveness independently. Only a
 human can decide if the text served its audience. The companion skill
 describes the review. No overall score is inferred.
+
+## Upgrading from .7
+
+When includePhrases is false or unset, consumers of stored review data
+should read hiddenCounts.watchPhrases and hiddenCounts.allowPhrases for
+counts. Fetch configured wording from the private profile when authorized.
+Only enable includePhrases if retaining the actual wording is appropriate.
